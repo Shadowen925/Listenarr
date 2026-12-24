@@ -9,7 +9,6 @@
  */
 
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
 namespace Listenarr.Infrastructure.DownloadClients.Deluge
@@ -51,7 +50,7 @@ namespace Listenarr.Infrastructure.DownloadClients.Deluge
                 if (uri.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase))
                 {
                     var res = await rpcClient.InvokeAsync(client, "core.add_torrent_magnet", [uri, options], ct);
-                    id = res.ValueKind == JsonValueKind.String ? res.GetString() : TryExtractHashFromMagnet(uri);
+                    id = res.ValueKind == JsonValueKind.String ? res.GetString() : null;
                 }
                 else
                 {
@@ -118,12 +117,6 @@ namespace Listenarr.Infrastructure.DownloadClients.Deluge
 
         private static string? NormalizeTorrentUrl(string? url) =>
             string.IsNullOrWhiteSpace(url) ? null : url.Trim();
-
-        private static string? TryExtractHashFromMagnet(string magnet)
-        {
-            var m = Regex.Match(magnet, @"btih:([A-Fa-f0-9]{40})");
-            return m.Success ? m.Groups[1].Value.ToLowerInvariant() : null;
-        }
 
         private static string? TryExtractAddedId(JsonElement res) =>
             res.ValueKind == JsonValueKind.Array && res.GetArrayLength() > 0 ? res[0].GetString() : null;

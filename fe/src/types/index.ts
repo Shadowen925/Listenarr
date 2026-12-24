@@ -219,6 +219,8 @@ export interface QueueItem {
   stallReason?: string | null
   stallSince?: string | null
   lastProgressAt?: string | null
+  automaticReplacementLimit?: number | null
+  nextReplacementAt?: string | null
   replacementAttempts?: number
   replacementState?: string | null
   replacementError?: string | null

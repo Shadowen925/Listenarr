@@ -333,6 +333,37 @@ describe('ActivityView', () => {
     expect(wrapper.text()).not.toContain('Old imported audiobook')
   })
 
+  it('shows stalled replacement limits and scheduled retries in the queue', async () => {
+    mockSignalR()
+    mockApi({
+      getQueue: vi.fn(async () => ({
+        items: [0, 1, 3].map((limit) => ({
+          id: `stalled-${limit}`,
+          title: `Stalled book ${limit}`,
+          status: 'downloading',
+          progress: 20,
+          downloadClient: 'Deluge',
+          downloadClientId: 'deluge',
+          downloadClientType: 'deluge',
+          stallState: 'Stalled',
+          automaticReplacementLimit: limit,
+          replacementAttempts: 1,
+          nextReplacementAt: '2099-01-01T00:00:00Z',
+        })),
+        clients: [],
+      })),
+    })
+    mockConfigurationStore(true)
+    mockLibraryStore()
+    mockDownloadsStore()
+    const wrapper = await mountActivityView()
+
+    expect(wrapper.text()).toContain('Auto replacement off')
+    expect(wrapper.text()).toContain('Replacement limit reached')
+    expect(wrapper.text()).toContain('Retry after')
+    expect(wrapper.text()).toContain('1/3 attempts')
+  })
+
   it('Clear Completed dismisses visible completed entries without deleting download data', async () => {
     const dismiss = vi.fn(async () => ({ dismissed: 1 }))
     const confirm = vi.fn(() => true)

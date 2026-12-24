@@ -7,6 +7,55 @@ namespace Listenarr.Tests.Features.Application.Downloads.Queue
     [Trait("Category", "DownloadQueueStallEnricher")]
     public sealed class DownloadQueueStallEnricherTests : BaseTests
     {
+        [Theory]
+        [InlineData(false, 0)]
+        [InlineData(true, 3)]
+        public void Apply_UsesClientOverrideToShowRetrySchedule(bool enabled, int limit)
+        {
+            var client = CreateClient("client-a");
+            client.Settings = new() { ["stalledAutoSearchAlternatives"] = enabled, ["stalledMaxReplacementAttempts"] = 3 };
+            var download = CreateStalledDownload("d", client.Id);
+            download.Metadata[StallMetadataKeys.NextReplacementAt] = "2026-12-24T15:00:00Z";
+            var item = new QueueItem { Id = download.Id, DownloadClientId = client.Id };
+
+            DownloadQueueStallEnricher.Apply([item], [download], [client], new HashSet<string> { client.Id },
+                new ApplicationSettings { StalledAutoSearchAlternatives = !enabled });
+
+            Assert.Equal(limit, item.AutomaticReplacementLimit);
+            Assert.Equal(enabled, item.NextReplacementAt.HasValue);
+        }
+
+        [Fact]
+        public void Apply_SharedDelugeHash_ShowsBothOwnersWithoutLiveProgress()
+        {
+            var client = CreateClient("deluge");
+            client.Type = "deluge";
+            var first = CreateStalledDownload("first", client.Id);
+            first.AudiobookId = 1;
+            first.Metadata["ClientDownloadId"] = new string('a', 40);
+            var second = CreateStalledDownload("second", client.Id);
+            second.AudiobookId = 2;
+            second.Metadata["ClientDownloadId"] = new string('A', 40);
+            var items = new List<QueueItem>();
+
+            DownloadQueueStallEnricher.Apply(items, [first, second], [client], new HashSet<string> { client.Id });
+
+            Assert.Equal(2, items.Count);
+            Assert.All(items, item =>
+            {
+                Assert.Equal("NeedsAttention", item.RecoveryState);
+                Assert.False(item.MissingFromClient);
+                Assert.False(item.CanRemove);
+                Assert.Null(item.StallState);
+            });
+
+            second.DownloadClientId = "another";
+            Assert.Empty(DelugeOwnership.ConflictingIds(client, [first, second]));
+            second.DownloadClientId = client.Id;
+            second.Status = DownloadStatus.Failed;
+            Assert.Empty(DelugeOwnership.ConflictingIds(client, [first, second]));
+        }
+
         [Fact]
         [Trait("Method", "Apply")]
         public void Apply_DuplicateQueueEntries_EnrichesEveryMatchingEntry()

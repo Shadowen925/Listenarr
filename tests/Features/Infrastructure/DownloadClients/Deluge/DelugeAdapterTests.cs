@@ -369,6 +369,22 @@ namespace Listenarr.Tests.Features.Infrastructure.DownloadClients.Deluge
         }
 
         [Fact]
+        public async Task AddAsync_NullMagnetResultDoesNotInventSuccessFromInputHash()
+        {
+            var mock = _provider.GetRequiredService<DelugeApiMock>();
+            mock.RejectMagnet = true;
+            var client = await SaveLabelledClientAsync();
+            const string hash = "abcdef1234567890abcdef1234567890abcdef12";
+            const string magnet = "magnet:?xt=urn:btih:" + hash;
+            var submission = new PreparedTorrentSubmission(
+                "Book", "Author", "Book", "test", null, null, 100,
+                magnet, hash, null, magnet, null, []);
+
+            await Assert.ThrowsAsync<DownloadClientSubmissionException>(() =>
+                MockUtils.CreateDelugeAdapter(_provider).AddAsync(client, submission, CancellationToken.None));
+        }
+
+        [Fact]
         public async Task AddAsync_WhenLabelAssignmentFails_StillReturnsNormalizedTrackedId()
         {
             var mock = _provider.GetRequiredService<DelugeApiMock>();

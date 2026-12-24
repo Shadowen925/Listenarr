@@ -24,6 +24,7 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
         public List<string> SubmissionOrder { get; } = [];
         public List<AutomaticSearchDiagnostic> Diagnostics { get; } = [];
         public Mock<IReleaseRejectionRepository> Rejections { get; } = new();
+        public Mock<IAudiobookRepository> Books { get; } = new();
         public Mock<IDownloadService> Downloads { get; } = new();
         public Mock<IDownloadRepository> DownloadRepository { get; } = new();
         public Mock<IQuickAddOperationRepository> QuickAddOperations { get; } = new();
@@ -56,7 +57,7 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
                 Quality = "MP3 320kbps"
             }).ToList();
 
-            var audiobookRepository = new Mock<IAudiobookRepository>();
+            var audiobookRepository = Books;
             audiobookRepository.Setup(repository => repository.GetByIdAsync(Audiobook.Id))
                 .ReturnsAsync(Audiobook);
             audiobookRepository.Setup(repository => repository.UpdateAsync(It.IsAny<Audiobook>()))
@@ -180,6 +181,36 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
         {
             _provider.Dispose();
             _loggerFactory.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task QuickAddSearch_SubmitsDifferentBookWhileAnotherSearchIsBlocked()
+    {
+        using var fixture = new Fixture(("match", 100));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Books.Setup(repository => repository.GetByIdAsync(88)).Returns(async () =>
+        {
+            entered.TrySetResult();
+            await resume.Task;
+            return null;
+        });
+        fixture.QuickAddOperations.Setup(repository =>
+            repository.GetNextSearchAudiobookIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(fixture.Audiobook.Id);
+
+        var blocked = fixture.Processor.SearchAudiobookAsync(88, CancellationToken.None);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await fixture.Processor.RunQuickAddCycleAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(blocked.IsCompleted);
+            Assert.Equal(["match"], fixture.SubmissionOrder);
+        }
+        finally
+        {
+            resume.TrySetResult();
+            await blocked;
         }
     }
 

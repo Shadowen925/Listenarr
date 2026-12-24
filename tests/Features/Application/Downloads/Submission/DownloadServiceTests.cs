@@ -45,8 +45,43 @@ namespace Listenarr.Tests.Features.Application.Downloads.Submission
         }
 
         [Fact]
-        public async Task SendToDownloadClientAsync_StoresMagnetHashFallback_WhenClientReturnsNoId()
+        public async Task SendToDownloadClientAsync_PreventsSecondBookFromClaimingDelugeTorrent()
         {
+            const string hash = "abcdef1234567890abcdef1234567890abcdef12";
+            _client.Type = "deluge";
+            await _downloadClientConfigurationRepository.SaveAsync(_client);
+            _download.Status = DownloadStatus.Downloading;
+            _download.Metadata["ClientDownloadId"] = hash.ToUpperInvariant();
+            await _downloadRepository.UpdateAsync(_download);
+            var service = _provider.GetRequiredService<DownloadService>();
+            var release = new SearchResult
+            {
+                Id = "other-release",
+                Title = "Other Book",
+                DownloadType = "Torrent",
+                MagnetLink = "magnet:?xt=urn:btih:" + hash
+            };
+
+            var error = await Assert.ThrowsAsync<DownloadClientSubmissionException>(() =>
+                service.SendToDownloadClientAsync(release, _client.Id, _audiobook.Id + 1));
+
+            Assert.Contains("Another book already tracks", error.Message);
+            Assert.Single(await _downloadRepository.GetAllAsync());
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task SendToDownloadClientAsync_PersistsConfirmedIdEvenWhenNotificationFails(bool failNotification)
+        {
+            var notifications = new Mock<INotificationService>();
+            if (failNotification)
+            {
+                notifications.Setup(n => n.SendNotificationAsync("book-downloading", It.IsAny<object>(), It.IsAny<string>(), It.IsAny<List<string>>()))
+                    .ThrowsAsync(new HttpRequestException("webhook unavailable"));
+            }
+
+            _services.AddSingleton(notifications.Object);
             var gatewayMock = new Mock<IDownloadClientGateway>();
             gatewayMock
                 .Setup(g => g.AddAsync(It.IsAny<DownloadClientConfiguration>(), It.IsAny<PreparedDownloadSubmission>(), It.IsAny<System.Threading.CancellationToken>()))

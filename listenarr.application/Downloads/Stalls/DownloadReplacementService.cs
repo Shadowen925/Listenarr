@@ -240,6 +240,13 @@ namespace Listenarr.Application.Downloads.Stalls
             {
                 ct.ThrowIfCancellationRequested();
                 var state = download.GetMetadataString(StallMetadataKeys.ReplacementState);
+                if (state == "Submitting" && download.Status == DownloadStatus.Failed)
+                {
+                    await RestoreAfterSubmissionFailureAsync(download);
+                    recovered++;
+                    continue;
+                }
+
                 if (state is not ("Removing" or "Removed"))
                 {
                     continue;
@@ -313,6 +320,17 @@ namespace Listenarr.Application.Downloads.Stalls
             }
 
             excluded.AddDownload(current);
+            // A pack can appear under different names for multiple books. Deluge
+            // identifies the torrent by its hash regardless of the release title.
+            foreach (var active in await downloadRepository.GetActiveAsync())
+            {
+                if (active.Id != current.Id && string.Equals(active.DownloadClientId, current.DownloadClientId, StringComparison.OrdinalIgnoreCase))
+                {
+                    excluded.AddKey(ReleaseRejection.HashKey(active.GetExternalId()));
+                    excluded.AddKey(ReleaseRejection.HashKey(active.GetMetadataString("TorrentHash")));
+                }
+            }
+
             foreach (var previous in await downloadRepository.GetByAudiobookIdAsync(audiobookId))
             {
                 var replaced = previous.GetMetadataString(StallMetadataKeys.ReplacementState) != null

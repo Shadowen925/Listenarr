@@ -13,6 +13,7 @@ namespace Listenarr.Tests.Mocks.Api
         public string? RemoveTorrentResponseOverride { get; set; }
         public bool FailRequests { get; set; } = false;
         public bool FailUpdateUi { get; set; } = false;
+        public bool RejectMagnet { get; set; }
         public bool FailLabelAssignment { get; set; } = false;
         public JsonElement LastAddOptions { get; private set; }
         public int RemoveTorrentCallCount { get; private set; }
@@ -91,6 +92,13 @@ namespace Listenarr.Tests.Mocks.Api
                     {
                       "id": 1,
                       "result": "ABCDEF1234567890",
+                      "error": null
+                    }
+                    """,
+                    "core.add_torrent_magnet" when RejectMagnet => """
+                    {
+                      "id": 1,
+                      "result": null,
                       "error": null
                     }
                     """,

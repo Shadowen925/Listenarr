@@ -310,6 +310,20 @@ namespace Listenarr.Application.Downloads.Submission
                 throw new Exception("Download client not found or disabled");
             }
 
+            if (prepared is PreparedTorrentSubmission torrent && audiobookId is int bookId
+                && string.Equals(downloadClient.Type, "deluge", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(torrent.InfoHash))
+            {
+                var active = await downloadRepository.GetActiveAsync();
+                if (active.Any(row => row.AudiobookId.HasValue && row.AudiobookId != bookId
+                    && row.Status != DownloadStatus.Moved
+                    && string.Equals(row.DownloadClientId, downloadClient.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(row.GetExternalId(), torrent.InfoHash, StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new DownloadClientSubmissionException("Another book already tracks this torrent in Deluge.");
+                }
+            }
+
             logger.LogInformation("Sending to {ClientType} download client: {ClientName}", downloadClient.Type, downloadClient.Name);
 
             // Ensure downloadClientId is non-null before assignment into model
@@ -387,15 +401,23 @@ namespace Listenarr.Application.Downloads.Submission
                 }
             }
 
-            var settings = await configurationService.GetApplicationSettingsAsync();
-            var notificationData = await DownloadNotificationPayloadBuilder.BuildBookDownloadingPayloadAsync(
-                audiobookRepository,
-                audiobookId,
-                downloadId,
-                ToSearchResult(candidate, prepared),
-                downloadClient);
+            try
+            {
+                var settings = await configurationService.GetApplicationSettingsAsync();
+                var notificationData = await DownloadNotificationPayloadBuilder.BuildBookDownloadingPayloadAsync(
+                    audiobookRepository,
+                    audiobookId,
+                    downloadId,
+                    ToSearchResult(candidate, prepared),
+                    downloadClient);
 
-            await notificationService.SendNotificationAsync("book-downloading", notificationData, settings.WebhookUrl, settings.EnabledNotificationTriggers);
+                await notificationService.SendNotificationAsync("book-downloading", notificationData, settings.WebhookUrl, settings.EnabledNotificationTriggers);
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException))
+            {
+                // A webhook failure cannot undo the client's confirmed acceptance.
+                logger.LogWarning("Download {DownloadId} was accepted but its notification failed ({ErrorType})", downloadId, ex.GetType().Name);
+            }
 
             // Trigger an immediate realtime queue update so the UI shows the new download right away
             // Add a small delay to allow the download client to process and index the new download

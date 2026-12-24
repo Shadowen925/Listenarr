@@ -168,12 +168,118 @@ namespace Listenarr.Application.Downloads.Stalls
                 download.Metadata[StallMetadataKeys.NextReplacementAt] = timeProvider.GetUtcNow().UtcDateTime.AddMinutes(Math.Max(1, policy.RetryDelayMinutes)).ToString("O", CultureInfo.InvariantCulture);
 
                 await events.RecordAsync(DownloadEventTypes.ReplacementSelected, download, message: $"Selected '{candidate.Title}'", releaseId: candidate.Id, ct: ct);
+                if (mode == DownloadRemovalMode.ClientKeepFiles && client.Type.Equals("deluge", StringComparison.OrdinalIgnoreCase))
+                {
+                    return await SubmitBeforeRetiringAsync(download, candidate, policy, ct);
+                }
+
                 return await ExecuteReplacementAsync(download, candidate, mode, null, policy.AutoBlocklist, "Stalled", ct);
             }
             finally
             {
                 gate.Release();
             }
+        }
+
+        private const string PreviousStatus = "Replacement.PreviousStatus";
+
+        private async Task<ReplacementOutcome> SubmitBeforeRetiringAsync(
+            Download old, TrustedDownloadCandidate candidate, StalledDownloadPolicy policy, CancellationToken ct)
+        {
+            // Release the unique active-book key while the old torrent remains in Deluge.
+            // The persisted marker also covers a restart between these two writes.
+            old.Metadata[PreviousStatus] = old.Status.ToString();
+            old.Metadata[StallMetadataKeys.ReplacementState] = "Submitting";
+            old.Metadata[StallMetadataKeys.ReplacementTarget] = candidate.Title;
+            old.Status = DownloadStatus.Failed;
+            await downloadRepository.UpdateAsync(old);
+
+            string newId;
+            try
+            {
+                newId = await downloadService.SendToDownloadClientAsync(candidate, old.DownloadClientId, old.AudiobookId);
+                if (string.IsNullOrWhiteSpace(newId))
+                {
+                    throw new InvalidOperationException("A concurrent download blocked replacement.");
+                }
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException))
+            {
+                await RestoreAfterSubmissionFailureAsync(old);
+                ct.ThrowIfCancellationRequested();
+                logger.LogWarning("Deluge replacement failed for {DownloadId} ({ErrorType})", old.Id, ex.GetType().Name);
+                var reason = old.GetMetadataString(StallMetadataKeys.ReplacementError)!;
+                await events.RecordAsync(DownloadEventTypes.ReplacementSubmitted, old, DownloadEventOutcomes.Failure, reason, candidate.Id, ct: ct);
+                return new(ReplacementOutcomeKind.SubmissionFailed, reason);
+            }
+
+            await TryTagNewDownloadAsync(newId, old);
+            old.Metadata.Remove(PreviousStatus);
+            old.Metadata["Replacement.NewDownloadId"] = newId;
+            old.Metadata["Replacement.ReleaseId"] = candidate.Id;
+            old.Metadata[StallMetadataKeys.ReplacementState] = "CleanupPending";
+            old.Metadata.Remove(StallMetadataKeys.ReplacementError);
+            old.Failed($"Replaced by '{candidate.Title}'");
+            await downloadRepository.UpdateAsync(old);
+            await events.RecordAsync(DownloadEventTypes.ReplacementSubmitted, old, message: $"Submitted '{candidate.Title}' as {newId}", releaseId: candidate.Id, ct: ct);
+
+            var accepted = await downloadRepository.FindAsync(newId);
+            if (accepted == null || accepted.Id == old.Id || accepted.AudiobookId != old.AudiobookId
+                || accepted.DownloadClientId != old.DownloadClientId || string.IsNullOrWhiteSpace(accepted.GetExternalId())
+                || !string.Equals(accepted.GetExternalId(), candidate.PreparedReplacement?.InfoHash, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(accepted.GetExternalId(), old.GetExternalId(), StringComparison.OrdinalIgnoreCase))
+            {
+                return await ReportCleanupPendingAsync(old, newId, "Could not confirm a distinct replacement torrent.", ct);
+            }
+
+            var removal = await removalService.RemoveFromClientAsync(old, DownloadRemovalMode.ClientKeepFiles, ct);
+            if (!removal.Success)
+            {
+                return await ReportCleanupPendingAsync(old, newId, "Deluge did not confirm removal of the original torrent.", ct);
+            }
+
+            if (policy.AutoBlocklist)
+            {
+                await RejectAsync(old, "Stalled", ct);
+                old.Metadata[StallMetadataKeys.Blocklisted] = true;
+            }
+
+            old.Metadata[StallMetadataKeys.ReplacementState] = "Submitted";
+            await downloadRepository.UpdateAsync(old);
+            await events.RecordAsync(DownloadEventTypes.PreviousRemoved, old, message: "Retired original torrent and kept partial files.", ct: ct);
+            return new(ReplacementOutcomeKind.Replaced, $"Replaced with '{candidate.Title}'.", true, newId);
+        }
+
+        private async Task<ReplacementOutcome> ReportCleanupPendingAsync(Download old, string newId, string reason, CancellationToken ct)
+        {
+            var message = $"Replacement submitted. {reason} Check Deluge before removing anything.";
+            old.Metadata[StallMetadataKeys.ReplacementError] = message;
+            await downloadRepository.UpdateAsync(old);
+            await events.RecordAsync(DownloadEventTypes.PreviousRemoved, old, DownloadEventOutcomes.Failure, message, ct: ct);
+            return new(ReplacementOutcomeKind.Replaced, message, false, newId);
+        }
+
+        private async Task RestoreAfterSubmissionFailureAsync(Download old)
+        {
+            var canRestore = old.AudiobookId is int bookId
+                && !(await downloadRepository.GetByAudiobookIdAsync(bookId)).Any(other =>
+                    other.Id != old.Id && other.Status != DownloadStatus.Failed);
+            if (canRestore && Enum.TryParse<DownloadStatus>(old.GetMetadataString(PreviousStatus), out var status)
+                && status is DownloadStatus.Downloading or DownloadStatus.Queued or DownloadStatus.Paused)
+            {
+                old.Status = status;
+                old.Metadata[StallMetadataKeys.ReplacementState] = "Deferred";
+                old.Metadata[StallMetadataKeys.Reason] = old.Metadata[StallMetadataKeys.ReplacementError] =
+                    "Replacement submission failed. Original torrent retained.";
+            }
+            else
+            {
+                old.Metadata[StallMetadataKeys.ReplacementState] = "SubmissionUncertain";
+                old.Metadata[StallMetadataKeys.ReplacementError] = "Check the existing download before retrying. Original torrent retained.";
+            }
+
+            old.Metadata.Remove(PreviousStatus);
+            await downloadRepository.UpdateAsync(old);
         }
     }
 }

@@ -114,6 +114,7 @@ namespace Listenarr.Application.Downloads.Queue
                             client.Name ?? client.Id);
                     }
 
+                    var conflictingIds = DelugeOwnership.ConflictingIds(client, listenarrDownloads);
                     var mappedQueueItems = new List<QueueItem>();
                     var suppressedCompletedClientIds = new HashSet<string>(
                         StringComparer.OrdinalIgnoreCase);
@@ -130,6 +131,12 @@ namespace Listenarr.Application.Downloads.Queue
                             }
 
                             var matchedDownload = DownloadQueueMetadataMatcher.FindBestMatchingDownload(queueItem, client, allDownloadsForMatching, logger);
+                            if (matchedDownload != null && conflictingIds.Contains(matchedDownload.Id))
+                            {
+                                suppressedCompletedClientIds.Add(queueItem.Id);
+                                continue;
+                            }
+
                             if (matchedDownload != null)
                             {
                                 var originalClientId = queueItem.Id;
@@ -425,7 +432,7 @@ namespace Listenarr.Application.Downloads.Queue
                 .Where(r => !r.IsUnavailable && !r.UsedCachedSnapshot)
                 .Select(r => r.Client.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            DownloadQueueStallEnricher.Apply(queueItems, listenarrDownloads, enabledClients, liveClientIds);
+            DownloadQueueStallEnricher.Apply(queueItems, listenarrDownloads, enabledClients, liveClientIds, appSettings);
 
             var orderedItems = queueItems.OrderByDescending(q => q.AddedAt).ToList();
 

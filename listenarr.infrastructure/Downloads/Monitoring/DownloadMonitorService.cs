@@ -206,7 +206,15 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                     continue;
                 }
 
-                var clientDownloads = group.ToList();
+                var trackedDownloads = group.ToList();
+                var conflictingIds = DelugeOwnership.ConflictingIds(client, trackedDownloads);
+                // Do not infer a completion, a stall or a missing file for either owner.
+                var clientDownloads = trackedDownloads.Where(d => !conflictingIds.Contains(d.Id)).ToList();
+                if (clientDownloads.Count == 0)
+                {
+                    continue;
+                }
+
                 logger.LogInformation($"Processing client group: ClientId={client.Id}, Count={clientDownloads.Count}");
 
                 try
@@ -311,7 +319,7 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                     {
                         await CleanupOrphanedDownloadsAsync(
                             client,
-                            clientDownloads,
+                            trackedDownloads,
                             clientQueuePoller,
                             orphanCleanupService);
                         ScheduleNextOrphanCleanup(client);

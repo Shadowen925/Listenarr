@@ -105,6 +105,11 @@
               <div class="activity-meta">
                 <span>{{ item.downloadClient || 'Download client' }}</span>
                 <span v-if="item.activityStage">{{ item.activityStage }}</span>
+                <span
+                  v-if="item.stallState === 'Stalled' && item.automaticReplacementLimit != null"
+                >
+                  {{ replacementSummary(item) }}
+                </span>
                 <span v-if="item.size > 0">
                   {{ formatBytes(item.downloaded ?? 0) }} / {{ formatBytes(item.size) }}
                 </span>
@@ -1730,6 +1735,21 @@ const statusClass = (item: QueueItem): string => {
     : label === 'Replacing' || label === 'Retrieving metadata' || label === 'Recovery Pending'
       ? 'queued'
       : ''
+}
+
+const replacementSummary = (item: QueueItem): string => {
+  if (item.isStaleSnapshot) return 'Waiting for client update'
+  if (item.replacementState === 'RemovalUncertain') return 'Check torrent in client'
+  const limit = item.automaticReplacementLimit
+  if (!limit) return 'Auto replacement off'
+  const attempts = item.replacementAttempts ?? 0
+  if (attempts >= limit) return 'Replacement limit reached'
+  const next = item.nextReplacementAt
+  const action =
+    next && Date.parse(next) > Date.now()
+      ? `Retry after ${formatApiDateTime(next)}`
+      : 'Awaiting search'
+  return `${action} - ${attempts}/${limit} attempts`
 }
 
 const detailsLine = (item: QueueItem): string => {

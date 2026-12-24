@@ -361,6 +361,8 @@ namespace Listenarr.Domain.Downloads
         public string? StallReason { get; set; }
         public DateTime? StallSince { get; set; }
         public DateTime? LastProgressAt { get; set; }
+        public int? AutomaticReplacementLimit { get; set; }
+        public DateTime? NextReplacementAt { get; set; }
         public int ReplacementAttempts { get; set; }
         public string? ReplacementState { get; set; }
         public string? ReplacementError { get; set; }
