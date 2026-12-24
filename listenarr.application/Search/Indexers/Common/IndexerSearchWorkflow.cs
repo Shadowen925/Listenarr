@@ -76,6 +76,11 @@ public class IndexerSearchWorkflow
         IReadOnlySet<int>? excludedIndexerIds = null)
     {
         var indexers = await _indexerRepository.GetEnabledAsync(isAutomaticSearch);
+        if (isAutomaticSearch && request?.StallRecoveryToken != null)
+        {
+            indexers = indexers.Where(indexer => string.Equals(indexer.Type, "Torrent", StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
         if (excludedIndexerIds is { Count: > 0 })
         {
             indexers = indexers.Where(indexer => !excludedIndexerIds.Contains(indexer.Id)).ToList();

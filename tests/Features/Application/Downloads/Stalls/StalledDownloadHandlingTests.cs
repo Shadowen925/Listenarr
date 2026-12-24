@@ -287,6 +287,7 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             public Mock<IAudiobookRepository> Audiobooks = new();
             public Mock<ISearchService> Search = new();
             public Mock<IQualityProfileService> Quality = new();
+            public Mock<IDownloadSubmissionPreparer> Preparer = new();
             public Mock<IDownloadService> Downloads = new();
             public List<Download> History = [];
             public DownloadReplacementService Service;
@@ -304,12 +305,15 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
                         rows.Single().Metadata[StallMetadataKeys.Observed] = true;
                         return rows;
                     });
+                Preparer.Setup(p => p.PrepareAsync(It.IsAny<TrustedDownloadCandidate>(), null, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new PreparedTorrentSubmission("Book", "A", "B", "idx", null, null, 1, "magnet", new string('a', 40), null, "magnet", null, []));
                 Service = new DownloadReplacementService(
                     Removal.Repo.Object,
                     Audiobooks.Object,
                     Search.Object,
                     Quality.Object,
                     Downloads.Object,
+                    Preparer.Object,
                     Removal.Gateway.Object,
                     Removal.Service,
                     Rejections,
@@ -322,8 +326,8 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
 
             public void SetupResults(params SearchResult[] results)
             {
-                Search.Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true))
-                    .ReturnsAsync(results.ToList());
+                Search.Setup(s => s.SearchIndexersAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true, It.Is<SearchRequest?>(request => request != null && request.StallRecoveryToken.HasValue)))
+                    .ReturnsAsync(results.Select(SearchResultConverters.ToIndexerSearchResult).ToList());
                 Quality.Setup(q => q.ScoreSearchResults(It.IsAny<List<SearchResult>>(), It.IsAny<QualityProfile>()))
                     .ReturnsAsync((List<SearchResult> r, QualityProfile _) => r.Select(x => new QualityScore { SearchResult = x, TotalScore = x.Seeders ?? 0 }).ToList());
             }
@@ -389,8 +393,8 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             f.MarkStalled();
             f.Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook { Id = 7, Title = "Book", Asin = "B123456789", QualityProfile = new QualityProfile() });
             f.SetupResults(Release("1", "Book Old Release", 9), Release("2", "Book Dead Release", 0));
-            f.Search.Setup(s => s.SearchAsync("B123456789", It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true))
-                .ReturnsAsync(new List<SearchResult> { Release("3", "Book Good Release", 4) });
+            f.Search.Setup(s => s.SearchIndexersAsync("B123456789", It.IsAny<string?>(), It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true, It.Is<SearchRequest?>(request => request != null && request.StallRecoveryToken.HasValue)))
+                .ReturnsAsync(new List<IndexerSearchResult> { SearchResultConverters.ToIndexerSearchResult(Release("3", "Book Good Release", 4)) });
 
             var result = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove });
 
@@ -430,7 +434,7 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
         {
             var f = new ReplacementFixture();
             f.MarkStalled();
-            f.Search.Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true))
+            f.Search.Setup(s => s.SearchIndexersAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true, It.Is<SearchRequest?>(request => request != null && request.StallRecoveryToken.HasValue)))
                 .ThrowsAsync(new TaskCanceledException());
 
             await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy);
@@ -460,6 +464,33 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             Assert.Null(f.Old.GetMetadataString(StallMetadataKeys.Blocklisted));
             Assert.Empty(f.Rejections.Items);
             f.Removal.VerifyGatewayCalls(Times.Once(), false);
+            f.VerifySubmissions(Times.Never());
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task AutoReplace_UnavailableMetadataOrSameResolvedHashLeavesTransferAlone(bool unavailable)
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.SetupResults(Release("2", "Book Alternative", 5));
+            if (unavailable)
+            {
+                f.Preparer.Setup(p => p.PrepareAsync(It.IsAny<TrustedDownloadCandidate>(), null, It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new DownloadClientSubmissionException("HTTP 404"));
+            }
+            else
+            {
+                f.Old.Metadata["TorrentHash"] = new string('a', 40);
+            }
+
+            var outcome = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove });
+
+            Assert.Equal(ReplacementOutcomeKind.NoEligibleRelease, outcome.Kind);
+            Assert.Equal(0, StallTracker.GetReplacementAttempts(f.Old));
+            Assert.Equal(DownloadStatus.Downloading, f.Old.Status);
+            f.Removal.VerifyGatewayCalls(Times.Never());
             f.VerifySubmissions(Times.Never());
         }
 

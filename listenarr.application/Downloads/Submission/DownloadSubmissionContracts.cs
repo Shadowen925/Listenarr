@@ -45,7 +45,11 @@ public sealed record TrustedDownloadCandidate(
     string? Language,
     long Size,
     int? Seeders,
-    DownloadSourceDescriptor SourceDescriptor);
+    DownloadSourceDescriptor SourceDescriptor)
+{
+    // Server-only. Never fetch a replacement URL again after retiring the original.
+    internal PreparedTorrentSubmission? PreparedReplacement { get; init; }
+}
 
 public abstract record PreparedDownloadSubmission(
     DownloadProtocol Protocol,

@@ -276,7 +276,7 @@ namespace Listenarr.Application.Downloads.Submission
                 }
             }
 
-            var prepared = await submissionPreparer.PrepareAsync(candidate, downloadId);
+            var prepared = candidate.PreparedReplacement ?? await submissionPreparer.PrepareAsync(candidate, downloadId);
             if (prepared is PreparedDirectDownloadSubmission directDownload)
             {
                 logger.LogInformation("Processing trusted direct download for: {Title}", candidate.Title);

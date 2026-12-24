@@ -57,6 +57,8 @@ namespace Listenarr.Application.Downloads.Stalls
             }
         }
 
+        public bool MatchesHash(string hash) => _keys.Contains(ReleaseRejection.HashKey(hash));
+
         public bool Matches(SearchResult result)
         {
             var magnetHash = TryReadMagnetHash(result.MagnetLink);

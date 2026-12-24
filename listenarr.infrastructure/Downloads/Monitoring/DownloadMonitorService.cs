@@ -296,7 +296,14 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                         foreach (var stalledId in stalledIds)
                         {
                             var outcome = await replacement.TryAutoReplaceAsync(stalledId, client, stalledPolicy, cancellationToken);
+                            if (outcome.Kind is ReplacementOutcomeKind.Skipped or ReplacementOutcomeKind.NotAllowed or ReplacementOutcomeKind.AlreadyInProgress)
+                            {
+                                continue;
+                            }
+
                             logger.LogInformation("Stalled download {DownloadId} replacement outcome: {Outcome} - {Message}", LogRedaction.SanitizeText(stalledId), outcome.Kind, LogRedaction.SanitizeText(outcome.Message));
+                            // Let the next client poll run before searching another stalled book.
+                            break;
                         }
                     }
 

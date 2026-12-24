@@ -31,6 +31,10 @@ namespace Listenarr.Application.Search.Core
 
     public class SearchRequest
     {
+        // Only set internally when the download monitor is waiting for a torrent alternative.
+        [System.Text.Json.Serialization.JsonIgnore]
+        public CancellationToken? StallRecoveryToken { get; init; }
+
         public SearchMode Mode { get; set; } = SearchMode.Simple;
 
         // Simple free-text query (used by simple mode)
