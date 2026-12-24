@@ -123,6 +123,13 @@ namespace Listenarr.Application.Downloads.Stalls
                 return;
             }
 
+            if (verdict == StallVerdict.Stalled && GetState(download) == nameof(StallVerdict.Stalled)
+                && ReadDate(download, StallMetadataKeys.NextReplacementAt) > nowUtc)
+            {
+                // Keep the search outcome visible during the cooldown.
+                return;
+            }
+
             var name = verdict.ToString();
             if (GetState(download) != name || ReadDate(download, StallMetadataKeys.Since) == null)
             {
@@ -142,6 +149,7 @@ namespace Listenarr.Application.Downloads.Stalls
             var current = GetState(download);
             if (current is nameof(StallVerdict.Stalled) or nameof(StallVerdict.MetadataPending) or nameof(StallVerdict.MissingFromClient))
             {
+                download.Metadata.Remove(StallMetadataKeys.NextReplacementAt);
                 download.Metadata.Remove(StallMetadataKeys.State);
                 download.Metadata.Remove(StallMetadataKeys.Since);
                 download.Metadata.Remove(StallMetadataKeys.Reason);

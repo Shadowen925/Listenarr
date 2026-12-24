@@ -298,12 +298,19 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
                 Removal.Repo.Setup(r => r.GetAllAsync()).ReturnsAsync(() => [Old]);
                 Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook { Id = 7, Title = "Book", QualityProfile = new QualityProfile() });
                 Downloads.Setup(d => d.SendToDownloadClientAsync(It.IsAny<TrustedDownloadCandidate>(), It.IsAny<string?>(), It.IsAny<int?>())).ReturnsAsync("new-1");
+                Removal.Gateway.Setup(g => g.FetchDownloadsAsync(It.IsAny<DownloadClientConfiguration>(), It.IsAny<List<Download>>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync((DownloadClientConfiguration _, List<Download> rows, CancellationToken _) =>
+                    {
+                        rows.Single().Metadata[StallMetadataKeys.Observed] = true;
+                        return rows;
+                    });
                 Service = new DownloadReplacementService(
                     Removal.Repo.Object,
                     Audiobooks.Object,
                     Search.Object,
                     Quality.Object,
                     Downloads.Object,
+                    Removal.Gateway.Object,
                     Removal.Service,
                     Rejections,
                     new DownloadEventRecorder(Removal.Events, NullLogger<DownloadEventRecorder>.Instance),
@@ -373,6 +380,87 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             Assert.Equal(DownloadStatus.Downloading, f.Old.Status);
             f.Removal.VerifyGatewayCalls(Times.Never());
             Assert.NotNull(f.Old.GetMetadataString(StallMetadataKeys.NextReplacementAt));
+        }
+
+        [Fact]
+        public async Task AutoReplace_FallsBackAfterExclusionsAndKeepsPartialFiles()
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook { Id = 7, Title = "Book", Asin = "B123456789", QualityProfile = new QualityProfile() });
+            f.SetupResults(Release("1", "Book Old Release", 9), Release("2", "Book Dead Release", 0));
+            f.Search.Setup(s => s.SearchAsync("B123456789", It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true))
+                .ReturnsAsync(new List<SearchResult> { Release("3", "Book Good Release", 4) });
+
+            var result = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove });
+
+            Assert.True(result.Success);
+            f.Removal.VerifyGatewayCalls(Times.Once(), false);
+            f.VerifySubmissions(Times.Once());
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task AutoReplace_AbortsWhenProgressResumesOrTorrentDisappears(bool present)
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.SetupResults(Release("2", "Book Good Release", 4));
+            var live = Active();
+            if (present)
+            {
+                live.Metadata[StallMetadataKeys.Observed] = true;
+                live.DownloadedSize++;
+            }
+
+            f.Removal.Gateway.Setup(g => g.FetchDownloadsAsync(It.IsAny<DownloadClientConfiguration>(), It.IsAny<List<Download>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<Download> { live });
+
+            var result = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemoveAndDelete });
+
+            Assert.Equal(ReplacementOutcomeKind.Skipped, result.Kind);
+            Assert.Empty(f.Rejections.Items);
+            f.Removal.VerifyGatewayCalls(Times.Never());
+            f.VerifySubmissions(Times.Never());
+        }
+
+        [Fact]
+        public async Task AutoReplace_SearchTimeoutBacksOffWithoutSpendingAttempts()
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.Search.Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true))
+                .ThrowsAsync(new TaskCanceledException());
+
+            await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy);
+            var retry = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy);
+
+            Assert.Equal(ReplacementOutcomeKind.Skipped, retry.Kind);
+            Assert.Equal(0, StallTracker.GetReplacementAttempts(f.Old));
+            Assert.Single(f.Search.Invocations);
+            f.Removal.VerifyGatewayCalls(Times.Never());
+            f.VerifySubmissions(Times.Never());
+        }
+
+        [Fact]
+        public async Task AutoReplace_RemovalFailureBacksOffWithoutBlocklisting()
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.SetupResults(Release("2", "Book Good Release", 4));
+            f.Removal.GatewayThrows("torrent not found");
+            var policy = Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove };
+
+            var result = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), policy);
+            var retry = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), policy);
+
+            Assert.Equal(ReplacementOutcomeKind.RemovalFailed, result.Kind);
+            Assert.Equal(ReplacementOutcomeKind.Skipped, retry.Kind);
+            Assert.Null(f.Old.GetMetadataString(StallMetadataKeys.Blocklisted));
+            Assert.Empty(f.Rejections.Items);
+            f.Removal.VerifyGatewayCalls(Times.Once(), false);
+            f.VerifySubmissions(Times.Never());
         }
 
         [Fact]

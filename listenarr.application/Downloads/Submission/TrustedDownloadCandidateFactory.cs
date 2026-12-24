@@ -78,7 +78,7 @@ public static class TrustedDownloadCandidateFactory
                 result.TorrentFileName));
     }
 
-    private static DownloadProtocol ResolveProtocol(SearchResult result)
+    internal static DownloadProtocol ResolveProtocol(SearchResult result)
     {
         if (!string.IsNullOrWhiteSpace(result.NzbUrl) ||
             string.Equals(result.DownloadType, "Usenet", StringComparison.OrdinalIgnoreCase) ||

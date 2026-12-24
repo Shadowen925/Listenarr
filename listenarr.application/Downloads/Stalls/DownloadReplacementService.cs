@@ -37,6 +37,7 @@ namespace Listenarr.Application.Downloads.Stalls
         ISearchService searchService,
         IQualityProfileService qualityProfileService,
         IDownloadService downloadService,
+        IDownloadClientGateway gateway,
         DownloadQueueRemovalService removalService,
         IReleaseRejectionRepository rejections,
         DownloadEventRecorder events,
@@ -55,13 +56,16 @@ namespace Listenarr.Application.Downloads.Stalls
             var download = await downloadRepository.FindAsync(downloadId);
             if (download == null || download.AudiobookId is not int audiobookId
                 || !string.Equals(download.DownloadClientId, client.Id, StringComparison.OrdinalIgnoreCase)
+                || download.Metadata.ContainsKey(StallMetadataKeys.MissingSince)
+                || download.GetMetadataString(StallMetadataKeys.ReplacementState) is "Removing" or "RemovalUncertain" or "Removed"
+                || (policy.IgnoreManuallyPaused && download.Status == DownloadStatus.Paused)
                 || StallTracker.GetState(download) != nameof(StallVerdict.Stalled)
                 || download.Status is not (DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.Paused))
             {
                 return new(ReplacementOutcomeKind.Skipped, "Download is no longer eligible for automatic replacement.");
             }
 
-            if (!policy.AutoSearchAlternatives)
+            if (!policy.Enabled || !policy.AutoSearchAlternatives)
             {
                 return new(ReplacementOutcomeKind.NotAllowed, "Automatic replacement is disabled.");
             }
@@ -94,32 +98,81 @@ namespace Listenarr.Application.Downloads.Stalls
                 var audiobook = await audiobookRepository.GetByIdAsync(audiobookId);
                 if (audiobook?.QualityProfile == null)
                 {
-                    return await DeferAsync(download, now, policy, "The audiobook has no quality profile, so alternatives cannot be searched.");
+                    return await DeferAsync(download, policy, "The audiobook has no quality profile, so alternatives cannot be searched.");
                 }
 
-                var excluded = await GetExcludedReleasesAsync(audiobookId, download, ct);
-                var searchQuery = DownloadSearchQueryBuilder.Build(audiobook);
-                var results = await searchService.SearchAsync(searchQuery, isAutomaticSearch: true);
-                results.RemoveAll(result => !AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result));
-                if (results.Count == 0
-                    && !string.IsNullOrWhiteSpace(audiobook.Asin)
-                    && !string.Equals(searchQuery, audiobook.Asin, StringComparison.OrdinalIgnoreCase))
+                TrustedDownloadCandidate? candidate;
+                try
                 {
-                    results = await searchService.SearchAsync(audiobook.Asin.Trim(), isAutomaticSearch: true);
-                    results.RemoveAll(result => !AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result));
-                }
-                var scored = results.Count == 0 ? [] : await qualityProfileService.ScoreSearchResults(results, audiobook.QualityProfile);
-                var best = scored
-                    .Where(s => !s.IsRejected && !excluded.Matches(s.SearchResult))
-                    .OrderByDescending(s => s.TotalScore)
-                    .FirstOrDefault();
+                    var excluded = await GetExcludedReleasesAsync(audiobookId, download, ct);
+                    async Task<TrustedDownloadCandidate?> FindAlternativeAsync(string query)
+                    {
+                        var results = await searchService.SearchAsync(query, isAutomaticSearch: true);
+                        ct.ThrowIfCancellationRequested();
+                        var eligible = results.Where(result =>
+                            result.Seeders != 0
+                            && TrustedDownloadCandidateFactory.ResolveProtocol(result) == DownloadProtocol.Torrent
+                            && !excluded.Matches(result)
+                            && AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result)).ToList();
+                        if (eligible.Count == 0)
+                        {
+                            return null;
+                        }
 
-                if (best == null)
+                        var scored = await qualityProfileService.ScoreSearchResults(eligible, audiobook.QualityProfile);
+                        var best = scored.Where(score => !score.IsRejected).MaxBy(score => score.TotalScore);
+                        return best == null ? null : TrustedDownloadCandidateFactory.Create(best.SearchResult);
+                    }
+
+                    var query = DownloadSearchQueryBuilder.Build(audiobook);
+                    candidate = await FindAlternativeAsync(query);
+                    if (candidate == null && !string.IsNullOrWhiteSpace(audiobook.Asin)
+                        && !string.Equals(query, audiobook.Asin.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        candidate = await FindAlternativeAsync(audiobook.Asin.Trim());
+                    }
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && ex is not (OutOfMemoryException or StackOverflowException))
                 {
-                    return await DeferAsync(download, now, policy, "No eligible alternative release was found.");
+                    logger.LogWarning("Alternative search failed for download {DownloadId} ({ErrorType})", downloadId, ex.GetType().Name);
+                    return await DeferAsync(download, policy, "Alternative search failed. The original download is still tracked.");
                 }
 
-                var candidate = TrustedDownloadCandidateFactory.Create(best.SearchResult);
+                if (candidate == null)
+                {
+                    return await DeferAsync(download, policy, "No eligible alternative release was found.");
+                }
+
+                // Searches can take minutes. A stale poll must never authorize removal.
+                ct.ThrowIfCancellationRequested();
+                var probe = download.Clone();
+                probe.Metadata = new(download.Metadata);
+                probe.Metadata.Remove(StallMetadataKeys.Observed);
+                Download? live;
+                try
+                {
+                    live = (await gateway.FetchDownloadsAsync(client, [probe], ct)).SingleOrDefault();
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && ex is not (OutOfMemoryException or StackOverflowException))
+                {
+                    logger.LogWarning("Replacement recheck failed for download {DownloadId} ({ErrorType})", downloadId, ex.GetType().Name);
+                    return await DeferAsync(download, policy, "Could not verify the stalled transfer. Keeping the original.");
+                }
+
+                var current = await downloadRepository.FindAsync(downloadId);
+                ct.ThrowIfCancellationRequested();
+                if (live == null || !live.Metadata.ContainsKey(StallMetadataKeys.Observed)
+                    || live.DownloadedSize != download.DownloadedSize || live.TotalSize != download.TotalSize
+                    || live.Progress != download.Progress || live.Status != download.Status
+                    || current == null || current.AudiobookId != audiobookId || current.DownloadClientId != download.DownloadClientId
+                    || current.GetExternalId() != download.GetExternalId() || current.Status != download.Status
+                    || current.DownloadedSize != download.DownloadedSize || current.Metadata.ContainsKey(StallMetadataKeys.MissingSince)
+                    || StallTracker.GetState(current) != nameof(StallVerdict.Stalled))
+                {
+                    return new(ReplacementOutcomeKind.Skipped, "Transfer changed during search. Waiting for the next poll.");
+                }
+
+                download = current;
                 var mode = policy.CleanupBehavior switch
                 {
                     StalledDownloadPolicy.CleanupNone => (DownloadRemovalMode?)null,
@@ -128,10 +181,7 @@ namespace Listenarr.Application.Downloads.Stalls
                 };
 
                 download.Metadata[StallMetadataKeys.ReplacementAttempts] = (attempts + 1).ToString(CultureInfo.InvariantCulture);
-                if (policy.AutoBlocklist)
-                {
-                    download.Metadata[StallMetadataKeys.Blocklisted] = true;
-                }
+                download.Metadata[StallMetadataKeys.NextReplacementAt] = timeProvider.GetUtcNow().UtcDateTime.AddMinutes(Math.Max(1, policy.RetryDelayMinutes)).ToString("O", CultureInfo.InvariantCulture);
 
                 await events.RecordAsync(DownloadEventTypes.ReplacementSelected, download, message: $"Selected '{candidate.Title}'", releaseId: candidate.Id, ct: ct);
                 return await ExecuteReplacementAsync(download, candidate, mode, null, policy.AutoBlocklist, "Stalled", ct);
@@ -231,7 +281,7 @@ namespace Listenarr.Application.Downloads.Stalls
                 if (clientMode is { } mode)
                 {
                     var removal = await removalService.RemoveFromClientAsync(old, mode, ct);
-                    if (!removal.Success && removal.ErrorCode != DownloadRemovalErrorCodes.MissingRemote)
+                    if (!removal.Success && (rejectionReason == "Stalled" || removal.ErrorCode != DownloadRemovalErrorCodes.MissingRemote))
                     {
                         old.Metadata[StallMetadataKeys.ReplacementState] = "RemovalFailed";
                         old.Metadata[StallMetadataKeys.ReplacementError] = removal.Message;
@@ -248,6 +298,7 @@ namespace Listenarr.Application.Downloads.Stalls
                 if (blocklistOld)
                 {
                     await RejectAsync(old, rejectionReason, ct);
+                    old.Metadata[StallMetadataKeys.Blocklisted] = true;
                 }
 
                 // Moving the old row out of the active set releases the one-active-download-per-audiobook key.
@@ -305,8 +356,17 @@ namespace Listenarr.Application.Downloads.Stalls
             }
         }
 
-        private async Task<ReplacementOutcome> DeferAsync(Download download, DateTime now, StalledDownloadPolicy policy, string reason)
+        private async Task<ReplacementOutcome> DeferAsync(Download download, StalledDownloadPolicy policy, string reason)
         {
+            var current = await downloadRepository.FindAsync(download.Id);
+            if (current == null || current.Status != download.Status || current.AudiobookId != download.AudiobookId
+                || StallTracker.GetState(current) != nameof(StallVerdict.Stalled))
+            {
+                return new(ReplacementOutcomeKind.Skipped, "Download changed during search.");
+            }
+
+            download = current;
+            var now = timeProvider.GetUtcNow().UtcDateTime;
             download.Metadata[StallMetadataKeys.Reason] = reason;
             download.Metadata[StallMetadataKeys.NextReplacementAt] = now.AddMinutes(Math.Max(1, policy.RetryDelayMinutes)).ToString("O", CultureInfo.InvariantCulture);
             await downloadRepository.UpdateAsync(download);
