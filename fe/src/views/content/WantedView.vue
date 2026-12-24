@@ -198,6 +198,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useLibraryStore } from '@/stores/library'
+import { displayPercent } from '@/utils/progress'
 import { useConfigurationStore } from '@/stores/configuration'
 import { apiService } from '@/services/api'
 import { errorTracking } from '@/services/errorTracking'
@@ -410,6 +411,9 @@ function getActiveDownload(item: Audiobook): Download | undefined {
 }
 
 function getStatusClass(item: Audiobook): string {
+  if (getActiveDownload(item)?.metadata?.['Recovery.State'] === 'RecoveryPending') {
+    return 'failed'
+  }
   if (hasActiveDownload(item)) {
     return 'downloading'
   }
@@ -425,8 +429,11 @@ function getStatusClass(item: Audiobook): string {
 function getStatusText(item: Audiobook): string {
   const download = getActiveDownload(item)
   if (download) {
+    if (download.metadata?.['Recovery.State'] === 'RecoveryPending') {
+      return 'Recovery pending'
+    }
     if (download.status === 'Downloading') {
-      return `Downloading (${download.progress.toFixed(0)}%)`
+      return `Downloading (${displayPercent(download.progress)}%)`
     }
     return download.status
   }

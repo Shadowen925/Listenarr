@@ -156,11 +156,12 @@ namespace Listenarr.Application.Search.Core
             return await _indexerSearchWorkflow.SearchIndexersAsync(query, category, sortBy, sortDirection, isAutomaticSearch, request);
         }
 
-        public async Task<AutomaticIndexerSearchResponse> SearchAutomaticQueryAsync(string query)
+        public async Task<AutomaticIndexerSearchResponse> SearchAutomaticQueryAsync(string query, IReadOnlySet<int> excludedIndexerIds)
         {
             var batch = await _indexerSearchWorkflow.SearchIndexersWithDiagnosticsAsync(
                 query,
-                isAutomaticSearch: true);
+                isAutomaticSearch: true,
+                excludedIndexerIds: excludedIndexerIds);
             var results = batch.Results
                 .Select(SearchResultConverters.ToSearchResult)
                 .ToList();

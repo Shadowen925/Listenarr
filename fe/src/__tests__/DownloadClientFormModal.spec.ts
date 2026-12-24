@@ -233,6 +233,7 @@ describe('DownloadClientFormModal', () => {
       client.downloadPath,
     )
 
+    expect(wrapper.text()).toContain('initial save folder for unfinished torrents')
     await wrapper.find('#downloadPath').setValue(savedClient.downloadPath)
     await wrapper.find('button.btn-primary').trigger('click')
 

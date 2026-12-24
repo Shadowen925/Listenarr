@@ -362,6 +362,7 @@ namespace Listenarr.Tests.Features.Api.Features.Configuration
             var existing = new DownloadClientConfiguration
             {
                 Id = "deluge-3",
+                CreatedAt = DateTime.UtcNow.AddDays(-30),
                 Type = "deluge",
                 DownloadPath = "/data/deluge/completed/",
                 Password = "old-password"
@@ -392,6 +393,7 @@ namespace Listenarr.Tests.Features.Api.Features.Configuration
             Assert.NotNull(saved);
             Assert.Equal(string.Empty, saved!.DownloadPath);
             Assert.Equal("replacement-password", saved.Password);
+            Assert.Equal(existing.CreatedAt, saved.CreatedAt);
             configurationService.VerifyAll();
         }
 

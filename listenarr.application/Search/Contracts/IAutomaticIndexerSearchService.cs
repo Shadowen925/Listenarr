@@ -5,7 +5,8 @@ public sealed record AutomaticIndexerQueryOutcome(
     string IndexerName,
     string Status,
     int ResultsReturned,
-    string? FailureReason);
+    string? FailureReason,
+    int IndexerId = 0);
 
 public sealed record AutomaticIndexerSearchResponse(
     IReadOnlyList<SearchResult> Results,
@@ -17,7 +18,7 @@ public sealed record IndexerSearchBatch(
 
 public interface IAutomaticIndexerSearchService
 {
-    Task<AutomaticIndexerSearchResponse> SearchAutomaticQueryAsync(string query);
+    Task<AutomaticIndexerSearchResponse> SearchAutomaticQueryAsync(string query, IReadOnlySet<int> excludedIndexerIds);
 }
 
 public sealed class UnsupportedIndexerProviderException(string implementation)

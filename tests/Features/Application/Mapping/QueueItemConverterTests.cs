@@ -8,6 +8,37 @@ namespace Listenarr.Tests.Features.Application.Mapping
     public class QueueItemConverterTests : BaseTests
     {
         [Fact]
+        public void DelugeRecheckClearsMissingStateAndWaitsForTerminalStatus()
+        {
+            var download = new Download { Status = DownloadStatus.Downloading };
+            download.SetMetadata("Recovery.State", "RecoveryPending");
+            download.SetMetadata("Recovery.ClientPresence", "MissingFromClient");
+            download.SetMetadata("Recovery.Reason", "Check files");
+            var item = new QueueItem
+            {
+                Status = "checking",
+                DownloadClientType = "deluge",
+                Progress = 100,
+                Size = 256,
+                Downloaded = 256
+            };
+            QueueItemConverter.UpdateFromQueueItem(download, item);
+            Assert.NotEqual(DownloadStatus.Completed, download.Status);
+            Assert.Null(download.GetMetadataString("Recovery.State"));
+            Assert.Null(download.GetMetadataString("Recovery.ClientPresence"));
+            Assert.Null(download.GetMetadataString("Recovery.Reason"));
+
+            item.Status = "completed";
+            QueueItemConverter.UpdateFromQueueItem(download, item);
+            Assert.Equal(DownloadStatus.Completed, download.Status);
+            download.Metadata.Remove("Stall.Observed");
+            download.SetMetadata("Recovery.State", "ImportPending");
+            QueueItemConverter.UpdateFromQueueItem(download, item);
+            Assert.True(download.Metadata.ContainsKey("Stall.Observed"));
+            Assert.Equal("ImportPending", download.GetMetadataString("Recovery.State"));
+        }
+
+        [Fact]
         [Trait("Method", "UpdateFromQueueItem")]
         public void UpdateFromQueueItem_DoesNotCompleteDownload_WhenClientReportsUnknownSizeWithPartialProgress()
         {

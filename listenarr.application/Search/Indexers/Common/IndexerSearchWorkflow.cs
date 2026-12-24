@@ -72,9 +72,14 @@ public class IndexerSearchWorkflow
         string query,
         string? category = null,
         bool isAutomaticSearch = false,
-        SearchRequest? request = null)
+        SearchRequest? request = null,
+        IReadOnlySet<int>? excludedIndexerIds = null)
     {
         var indexers = await _indexerRepository.GetEnabledAsync(isAutomaticSearch);
+        if (excludedIndexerIds is { Count: > 0 })
+        {
+            indexers = indexers.Where(indexer => !excludedIndexerIds.Contains(indexer.Id)).ToList();
+        }
 
         _logger.LogInformation("Searching {Count} enabled indexers for query: {Query}", indexers.Count, query);
 
@@ -104,9 +109,13 @@ public class IndexerSearchWorkflow
                         indexer.Name ?? indexer.Implementation ?? "Indexer",
                         "Succeeded",
                         indexerResults.Count,
-                        null));
+                        null,
+                        indexer.Id));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
+            // HttpClient wraps its own timeout in a cancellation. Keep sibling results,
+            // but let ordinary cancellation propagate.
+            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException or StackOverflowException)
+                || ex is OperationCanceledException { InnerException: TimeoutException })
             {
                 _logger.LogError(
                     "Error searching indexer {Name} for query {Query} ({FailureType})",
@@ -120,9 +129,13 @@ public class IndexerSearchWorkflow
                         indexer.Name ?? indexer.Implementation ?? "Indexer",
                         "Failed",
                         0,
-                        ex is UnsupportedIndexerProviderException
-                            ? "UnsupportedIndexerImplementation"
-                            : ex.GetType().Name));
+                        ex switch
+                        {
+                            UnsupportedIndexerProviderException => "UnsupportedIndexerImplementation",
+                            OperationCanceledException or TimeoutException => "IndexerTimeout",
+                            _ => ex.GetType().Name
+                        },
+                        indexer.Id));
             }
         }).ToList();
 

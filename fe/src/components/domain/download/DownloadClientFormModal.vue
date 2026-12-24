@@ -104,7 +104,11 @@
                 type="text"
                 placeholder="Leave blank to use client's default"
               />
-              <small
+              <small v-if="formData.type === 'deluge'">
+                This is the initial save folder for unfinished torrents. Leave it blank to use
+                Deluge's default. Set the completed folder in Deluge and map that path in Listenarr.
+              </small>
+              <small v-else
                 >Optional: Override the download client's default save path. Leave blank to use the
                 client's configured download directory.</small
               >

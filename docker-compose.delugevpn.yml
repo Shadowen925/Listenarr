@@ -1,0 +1,30 @@
+# Standalone alternative to docker-compose.yml. See DELUGE.md before starting.
+services:
+  listenarr:
+    build:
+      context: .
+    image: listenarr-local:delugevpn
+    network_mode: "container:${DELUGEVPN_CONTAINER:?Set the running binhex container name}"
+    restart: unless-stopped
+    environment:
+      PUID: "${PUID:?Use the current Listenarr UID}"
+      PGID: "${PGID:?Use the current Listenarr GID}"
+      UMASK: "${UMASK:-022}"
+      TZ: "${TZ:-America/Chicago}"
+      LISTENARR_LOG_LEVEL: "${LISTENARR_LOG_LEVEL:-Information}"
+    volumes:
+      - type: bind
+        source: "${LISTENARR_CONFIG:?Existing Listenarr configuration directory on the Docker host}"
+        target: /app/config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${LISTENARR_LIBRARY:?Existing audiobook library on the Docker host}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${LISTENARR_DOWNLOADS:?Existing downloads root containing deluge/completed and completed}"
+        target: /downloads
+        bind:
+          create_host_path: false

@@ -104,6 +104,19 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                     continue;
                 }
 
+                // Deluge can preallocate files in the completed tree. Stable length and
+                // readable tags cannot prove that the final pieces arrived.
+                if (string.Equals(client.Type, DownloadClientTypes.Deluge, StringComparison.OrdinalIgnoreCase)
+                    && download.Status is DownloadStatus.Queued or DownloadStatus.Downloading
+                    && download.TotalSize > download.DownloadedSize
+                    && download.GetMetadataString("ClientState")?.Trim().ToLowerInvariant()
+                        is not ("completed" or "success" or "seeding" or "finished"))
+                {
+                    SetRecovery(download, "RecoveryPending",
+                        "Deluge last reported an incomplete torrent. Restore it in Deluge and force a recheck before importing.");
+                    continue;
+                }
+
                 List<StableCandidateFile>? matchedFiles = null;
                 // DownloadPath is copied from the client's shared configuration at submission,
                 // so only item-specific paths may narrow discovery.
@@ -151,6 +164,12 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                     }
 
                     matchedFiles = specificMatches.Files;
+                    if (specificScan.Files.Count > 0 && matchedFiles?.Count != specificScan.Files.Count)
+                    {
+                        SetRecovery(download, "RecoveryPending",
+                            "Some audio in the tracked folder could not be matched to this book. Review the files before manual import.");
+                        continue;
+                    }
                 }
 
                 if (matchedFiles == null)

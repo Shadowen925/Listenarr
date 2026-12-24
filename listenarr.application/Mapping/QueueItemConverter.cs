@@ -5,6 +5,19 @@ namespace Listenarr.Application.Mapping
     {
         public static Download UpdateFromQueueItem(Download download, QueueItem item)
         {
+            // A live item is present even when the import worker owns its status.
+            download.Metadata ??= new Dictionary<string, object>();
+            download.Metadata["Stall.Observed"] = true;
+            download.Metadata.Remove("Recovery.ClientPresence");
+            download.Metadata.Remove("Recovery.Stability");
+            if (download.GetMetadataString("Recovery.State") is "RecoveryPending" or "MissingFromClient"
+                || (download.GetMetadataString("Recovery.State") == "NeedsAttention"
+                    && download.Status is DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.Paused))
+            {
+                download.Metadata.Remove("Recovery.State");
+                download.Metadata.Remove("Recovery.Reason");
+            }
+
             // Import-owned states are deliberately shielded from live client telemetry.
             // The monitor still polls them so cleanup can learn whether the client item
             // may be removed, but import/finalization workers own their status and path
@@ -80,7 +93,9 @@ namespace Listenarr.Application.Mapping
             // itself is not strong enough because clients can report partial or stale
             // progress while size/downloaded bytes are unknown.
             var isExplicitCompletedState = normalizedState is "completed" or "success";
-            if (isExplicitCompletedState || (hasReliableSize && amountLeft <= 0))
+            // Deluge can report all bytes while still checking the torrent.
+            var requiresTerminalState = string.Equals(item.DownloadClientType, "deluge", StringComparison.OrdinalIgnoreCase);
+            if (isExplicitCompletedState || (!requiresTerminalState && hasReliableSize && amountLeft <= 0))
             {
                 download.Completed();
             }
@@ -160,7 +175,6 @@ namespace Listenarr.Application.Mapping
 
             download.Metadata ??= new Dictionary<string, object>();
             download.Metadata!["ClientState"] = clientState ?? "Unknown";
-            download.Metadata["Stall.Observed"] = true;
 
             // AmountLeft remains numeric for legacy consumers. Callers must check
             // HasReliableSize before treating AmountLeft == 0 as a completion signal.

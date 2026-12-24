@@ -6,7 +6,7 @@ namespace Listenarr.Application.Search.Matching
 {
     public static partial class AudiobookSearchResultMatcher
     {
-        private static IEnumerable<string> GetTitleVariants(string? title)
+        private static IEnumerable<string> GetTitleVariants(string? title, HashSet<string> series)
         {
             if (string.IsNullOrWhiteSpace(title))
             {
@@ -21,7 +21,11 @@ namespace Listenarr.Application.Search.Matching
                 var core = trimmed[..colon].Trim();
                 if (!string.IsNullOrWhiteSpace(core))
                 {
-                    yield return core;
+                    // A series prefix alone also matches packs and sibling books.
+                    var tokens = SignificantTokens(core);
+                    yield return tokens.Count > 0 && tokens.IsSubsetOf(series)
+                        ? trimmed[(colon + 1)..].Trim()
+                        : core;
                 }
             }
         }

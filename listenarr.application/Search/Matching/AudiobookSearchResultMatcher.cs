@@ -290,10 +290,25 @@ namespace Listenarr.Application.Search.Matching
 
         private static bool MatchesTitle(Audiobook audiobook, SearchResult result)
         {
-            var candidate = string.Join(" ", result.Title, result.Subtitle, result.Album, result.Series);
-            return GetTitleVariants(audiobook.Title)
-                .Concat(GetTitleVariants(audiobook.Subtitle))
-                .Any(title => ContainsTitle(candidate, title));
+            var series = SignificantTokens(audiobook.Series);
+            // Catalogs can prefix a title with its author ("Bram Stoker's Dracula")
+            // while the release credits that same author after the title.
+            var bookTitle = audiobook.Title?.Replace('’', '\'').Trim() ?? "";
+            foreach (var author in audiobook.Authors ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(author)
+                    && bookTitle.StartsWith(author + "'s ", StringComparison.OrdinalIgnoreCase)
+                    && ContainsTitle(result.Title ?? "", author)
+                    && ContainsTitle(result.Title ?? "", bookTitle[(author.Length + 3)..]))
+                {
+                    return true;
+                }
+            }
+            return GetTitleVariants(audiobook.Title, series)
+                .Concat(GetTitleVariants(audiobook.Subtitle, series))
+                .Any(title => ContainsTitle(result.Title ?? "", title)
+                    || ContainsTitle(result.Subtitle ?? "", title)
+                    || ContainsTitle(result.Album ?? "", title));
         }
 
         private static (bool Matches, bool Conflicts) EvaluateAuthors(Audiobook audiobook, SearchResult result)
@@ -395,14 +410,17 @@ namespace Listenarr.Application.Search.Matching
         {
             var expectedTokens = Tokenize(expectedTitle, joinApostrophes)
                 .Where(token => !IgnoredTitleTokens.Contains(token))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (expectedTokens.Count == 0)
+                .ToArray();
+            if (expectedTokens.Length == 0)
             {
                 return false;
             }
 
-            var candidateTokens = Tokenize(candidateTitle, joinApostrophes).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return expectedTokens.IsSubsetOf(candidateTokens);
+            // Keep word order and adjacency. "Fate (The Fitz and The Fool)" is not "Fool's Fate".
+            var candidateTokens = Tokenize(candidateTitle, joinApostrophes)
+                .Where(token => !IgnoredTitleTokens.Contains(token))
+                .ToArray();
+            return candidateTokens.AsSpan().IndexOf(expectedTokens.AsSpan()) >= 0;
         }
 
         private static (bool Matches, bool Conflicts) EvaluateSeriesPosition(Audiobook audiobook, SearchResult result)

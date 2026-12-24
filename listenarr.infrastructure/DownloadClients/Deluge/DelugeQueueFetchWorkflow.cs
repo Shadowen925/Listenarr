@@ -38,8 +38,13 @@ namespace Listenarr.Infrastructure.DownloadClients.Deluge
             try
             {
                 var res = await rpcClient.InvokeAsync(client, "web.update_ui", [StatusKeys, new Dictionary<string, object>()], ct);
-                if (!res.TryGetProperty("torrents", out var torrents) || torrents.ValueKind != JsonValueKind.Object)
+                if (!res.TryGetProperty("torrents", out var torrents) || torrents.ValueKind != JsonValueKind.Object
+                    || (res.TryGetProperty("connected", out var connected) && connected.ValueKind == JsonValueKind.False))
                 {
+                    if (isMonitorPoll)
+                    {
+                        throw new InvalidOperationException("Deluge did not return a connected torrent list.");
+                    }
                     return items;
                 }
 

@@ -327,7 +327,7 @@
             </div>
             <span v-else class="activity-progress-state">{{ displayStatus(item) }}</span>
             <span v-if="activityProgress(item) !== null" class="progress-label">
-              {{ Math.round(activityProgress(item) ?? 0) }}%
+              {{ displayPercent(activityProgress(item) ?? 0) }}%
             </span>
             <span
               v-if="item.sourcePathUnavailable || item.missingFromClient"
@@ -576,6 +576,7 @@
 import { ref, computed, onMounted, onUnmounted, unref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { formatApiDateTime } from '@/utils/dateTime'
+import { displayPercent } from '@/utils/progress'
 import {
   PhActivity,
   PhSpinner,

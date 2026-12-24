@@ -133,13 +133,8 @@ namespace Listenarr.Infrastructure.HostedServices.Search
                     rejectionReasons.Add("SomeSearchQueriesFailed");
                 }
             }
-            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
-            {
-                audiobook.LastSearchTime = DateTime.UtcNow;
-                await audiobookRepository.UpdateAsync(audiobook);
-                throw;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested
+                && ex is not (OutOfMemoryException or StackOverflowException))
             {
                 audiobook.LastSearchTime = DateTime.UtcNow;
                 await audiobookRepository.UpdateAsync(audiobook);

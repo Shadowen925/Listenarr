@@ -7,6 +7,17 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
     [Trait("Category", "Application")]
     public class AudiobookSearchResultMatcherTests : BaseTests
     {
+        [Theory]
+        [InlineData("Fool's Fate", "Realm of the Elderlings", "Assassins Fate (The Fitz and The Fool Trilogy #3)", false)]
+        [InlineData("Fool's Fate", "Realm of the Elderlings", "Fools Fate - Robin Hobb [MP3]", true)]
+        [InlineData("The Farseer: Assassin's Apprentice", "Farseer Trilogy", "Robin Hobb - The Farseer Trilogy", false)]
+        [InlineData("The Farseer: Assassin's Apprentice", "Farseer Trilogy", "Assassins Apprentice - Robin Hobb", true)]
+        public void MatchesIdentity_RequiresIndividualBookTitle(string title, string series, string release, bool expected)
+        {
+            var book = new Audiobook { Title = title, Series = series, Authors = ["Robin Hobb"] };
+            Assert.Equal(expected, AudiobookSearchResultMatcher.MatchesIdentity(book, new SearchResult { Title = release }));
+        }
+
         [Fact]
         public void MatchesAsin_RejectsAnExplicitDifferentBook()
         {

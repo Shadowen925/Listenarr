@@ -569,8 +569,8 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
     {
         using var fixture = new Fixture([("release", 100)], useAutomaticIndexerSearch: true);
         var automaticSearch = fixture.AutomaticIndexerSearch!;
-        automaticSearch.Setup(service => service.SearchAutomaticQueryAsync(It.IsAny<string>()))
-            .ReturnsAsync((string query) => new AutomaticIndexerSearchResponse(
+        automaticSearch.Setup(service => service.SearchAutomaticQueryAsync(It.IsAny<string>(), It.IsAny<IReadOnlySet<int>>()))
+            .ReturnsAsync((string query, IReadOnlySet<int> _) => new AutomaticIndexerSearchResponse(
                 fixture.Results,
                 [
                     new AutomaticIndexerQueryOutcome(
@@ -623,6 +623,58 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
         Assert.Equal(["audiobook-bay-release"], fixture.SubmissionOrder);
         Assert.Equal("DownloadQueued", Assert.Single(fixture.Diagnostics).FinalOutcome);
         Assert.True(fixture.Diagnostics.Single().ResultsReturned > 0);
+    }
+
+    [Fact]
+    public async Task SearchAudiobookAsync_SkipsTimedOutIndexerOnFallbackQueries()
+    {
+        using var fixture = new Fixture([], useAutomaticIndexerSearch: true);
+        fixture.Audiobook.Authors = ["Test Author"];
+        var exclusions = new List<int[]>();
+        fixture.AutomaticIndexerSearch!.Setup(service =>
+                service.SearchAutomaticQueryAsync(It.IsAny<string>(), It.IsAny<IReadOnlySet<int>>()))
+            .ReturnsAsync((string query, IReadOnlySet<int> excluded) =>
+            {
+                exclusions.Add(excluded.ToArray());
+                var outcomes = new List<AutomaticIndexerQueryOutcome>
+                {
+                    new(query, "Online", "Succeeded", 0, null, 8)
+                };
+                if (exclusions.Count == 1)
+                {
+                    outcomes.Add(new(query, "Offline", "Failed", 0, "IndexerTimeout", 7));
+                }
+                return new AutomaticIndexerSearchResponse([], outcomes);
+            });
+
+        await fixture.Processor.SearchAudiobookAsync(fixture.Audiobook.Id, CancellationToken.None);
+
+        Assert.True(exclusions.Count > 1);
+        Assert.Empty(exclusions[0]);
+        Assert.All(exclusions.Skip(1), ids => Assert.Equal(7, Assert.Single(ids)));
+        Assert.Equal("PartialIndexerFailure", Assert.Single(fixture.Diagnostics).FinalOutcome);
+    }
+
+    [Fact]
+    public async Task SearchAudiobookAsync_ProviderCancellationDoesNotLeaveQuickAddSearching()
+    {
+        using var fixture = new Fixture();
+        fixture.QuickAddOperations.Setup(repository => repository.GetByAudiobookIdAsync(
+                fixture.Audiobook.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new QuickAddOperation { AudiobookId = fixture.Audiobook.Id, State = QuickAddOperationState.Searching });
+        fixture.Search.Setup(service => service.SearchAsync(
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(),
+                It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true))
+            .ThrowsAsync(new TaskCanceledException());
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            fixture.Processor.SearchAudiobookAsync(fixture.Audiobook.Id, CancellationToken.None));
+
+        Assert.Equal("IndexerFailure", Assert.Single(fixture.Diagnostics).FinalOutcome);
+        fixture.QuickAddOperations.Verify(repository => repository.AdvanceAsync(
+            fixture.Audiobook.Id, QuickAddOperationState.FailedNeedsAttention,
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

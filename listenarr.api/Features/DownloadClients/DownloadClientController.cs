@@ -135,6 +135,7 @@ namespace Listenarr.Api.Features.DownloadClients
                 var config = new DownloadClientConfiguration
                 {
                     Id = request.Id ?? existing?.Id ?? Guid.NewGuid().ToString(),
+                    CreatedAt = existing?.CreatedAt ?? DateTime.UtcNow,
                     Name = request.Name ?? existing?.Name ?? string.Empty,
                     Type = request.Type ?? existing?.Type ?? string.Empty,
                     Host = request.Host ?? existing?.Host ?? string.Empty,

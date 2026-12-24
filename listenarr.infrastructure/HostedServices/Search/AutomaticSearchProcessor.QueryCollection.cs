@@ -24,6 +24,8 @@ public partial class AutomaticSearchProcessor
         var successfulQueryCount = 0;
         var rawResultCount = 0;
         Exception? lastFailure = null;
+        // A slow endpoint gets another chance on the next book, not on every spelling.
+        var unavailable = new HashSet<int>();
 
         foreach (var query in searchQueries)
         {
@@ -33,7 +35,14 @@ public partial class AutomaticSearchProcessor
             {
                 if (searchService is IAutomaticIndexerSearchService automaticSearch)
                 {
-                    var response = await automaticSearch.SearchAutomaticQueryAsync(query);
+                    var response = await automaticSearch.SearchAutomaticQueryAsync(query, unavailable);
+                    foreach (var outcome in response.IndexerOutcomes)
+                    {
+                        if (outcome.FailureReason is "IndexerTimeout" or "UnsupportedIndexerImplementation")
+                        {
+                            unavailable.Add(outcome.IndexerId);
+                        }
+                    }
                     queryResults = response.Results.ToList();
                     indexerOutcomes.AddRange(response.IndexerOutcomes.Select(outcome =>
                         new AutomaticSearchIndexerOutcome(
@@ -52,12 +61,13 @@ public partial class AutomaticSearchProcessor
                     rawResultCount += response.IndexerOutcomes.Count > 0
                         ? response.IndexerOutcomes.Sum(outcome => outcome.ResultsReturned)
                         : queryResults.Count;
-                    if (response.IndexerOutcomes.Count > 0
-                        && response.IndexerOutcomes.All(outcome => outcome.Status == "Failed"))
+                    if (response.IndexerOutcomes.Any(outcome => outcome.Status == "Failed"))
                     {
-                        lastFailure = new InvalidOperationException(
-                            "All configured indexers failed for this query.");
-                        continue;
+                        lastFailure = new InvalidOperationException("One or more indexers failed for this query.");
+                        if (response.IndexerOutcomes.All(outcome => unavailable.Contains(outcome.IndexerId)))
+                        {
+                            break;
+                        }
                     }
                 }
                 else

@@ -1,0 +1,19 @@
+# Standalone replacement for an existing Jackett service. See DELUGE.md.
+# Publish 9117 on DelugeVPN and preserve your existing Jackett bind mounts.
+services:
+  jackett:
+    image: "${JACKETT_IMAGE:-ghcr.io/binhex/arch-jackett}"
+    network_mode: "container:${DELUGEVPN_CONTAINER:?Set the running binhex container name}"
+    restart: unless-stopped
+    environment:
+      PUID: "${PUID:?Use the current Jackett UID}"
+      PGID: "${PGID:?Use the current Jackett GID}"
+      UMASK: "${UMASK:-022}"
+      ENABLE_HEALTHCHECK: "yes"
+      HEALTHCHECK_HOSTNAME: "${HEALTHCHECK_HOSTNAME:-google.com}"
+    volumes:
+      - type: bind
+        source: "${JACKETT_CONFIG:?Existing Jackett configuration directory on the Docker host}"
+        target: /config
+        bind:
+          create_host_path: false

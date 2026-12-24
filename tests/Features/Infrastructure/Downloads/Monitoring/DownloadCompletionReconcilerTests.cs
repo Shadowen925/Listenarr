@@ -75,8 +75,10 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
             }
         }
 
-        [Fact]
-        public async Task ReconcileAsync_RecoversStableAsinFileWhenTorrentIsMissingAndExpectedSizeIsUnknown()
+        [Theory]
+        [InlineData(99)]
+        [InlineData(100)]
+        public async Task ReconcileAsync_DelugeRequiresCompleteTransferBeforeMetadataRecovery(int downloaded)
         {
             var root = CreateTemporaryDirectory();
             try
@@ -100,6 +102,7 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
                 var client = new DownloadClientConfiguration
                 {
                     Id = "deluge",
+                    Type = "deluge",
                     DownloadPath = string.Empty
                 };
                 var download = new Download
@@ -111,7 +114,7 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
                     Status = DownloadStatus.Downloading,
                     DownloadClientId = client.Id,
                     TotalSize = 100,
-                    DownloadedSize = 99
+                    DownloadedSize = downloaded
                 };
                 download.SetMetadata("ClientState", "downloading");
                 var settings = new ApplicationSettings
@@ -125,6 +128,14 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
 
                 timeProvider.Advance(TimeSpan.FromSeconds(60));
                 var recovered = await reconciler.ReconcileAsync(client, [download], settings, CancellationToken.None);
+
+                if (downloaded < download.TotalSize)
+                {
+                    Assert.Empty(recovered);
+                    Assert.Equal(DownloadStatus.Downloading, download.Status);
+                    Assert.Contains("recheck", download.GetMetadataString("Recovery.Reason"));
+                    return;
+                }
 
                 Assert.Contains(download.Id, recovered);
                 Assert.Equal(DownloadStatus.Completed, download.Status);
@@ -419,6 +430,39 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
                     new[] { targetFile },
                     System.Text.Json.JsonSerializer.Deserialize<List<string>>(
                         download.GetMetadataString(Download.RecoveredSourceFilesMetadataKey)!)!);
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
+        public async Task ReconcileAsync_DoesNotImportOnlyTaggedChaptersFromTrackedDirectory()
+        {
+            var root = CreateTemporaryDirectory();
+            try
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(root, "Dune")).FullName;
+                await File.WriteAllBytesAsync(Path.Combine(directory, "B000R34YKC.mp3"), new byte[32]);
+                await File.WriteAllBytesAsync(Path.Combine(directory, "02.mp3"), new byte[32]);
+                var book = new Audiobook { Id = 12, Title = "Dune", Authors = ["Frank Herbert"], Asin = "B000R34YKC" };
+                var reconciler = CreateReconciler(root, book, TimeProvider.System, new AudioMetadata());
+                var client = new DownloadClientConfiguration { Id = "deluge", Type = "deluge" };
+                var download = new Download
+                {
+                    Id = "mixed-tags",
+                    AudiobookId = book.Id,
+                    Title = book.Title!,
+                    Status = DownloadStatus.Downloading,
+                    DownloadClientId = client.Id
+                };
+                download.SetMetadata("ClientContentPath", "/data/deluge/completed/Dune/");
+                download.SetMetadata("ClientState", "seeding");
+
+                Assert.Empty(await reconciler.ReconcileAsync(client, [download], new ApplicationSettings(), CancellationToken.None));
+                Assert.Contains("manual import", download.GetMetadataString("Recovery.Reason"));
+                Assert.Null(download.GetMetadataString(Download.RecoveredSourceFilesMetadataKey));
             }
             finally
             {

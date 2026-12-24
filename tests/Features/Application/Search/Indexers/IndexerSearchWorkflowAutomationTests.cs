@@ -59,8 +59,10 @@ public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
         Assert.Equal("UnsupportedIndexerImplementation", outcome.FailureReason);
     }
 
-    [Fact]
-    public async Task SearchIndexersWithDiagnosticsAsync_PreservesPartialIndexerFailure()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SearchIndexersWithDiagnosticsAsync_PreservesPartialIndexerFailure(bool timeout)
     {
         var repository = new Mock<IIndexerRepository>();
         repository.Setup(value => value.GetEnabledAsync(true, It.IsAny<CancellationToken>()))
@@ -76,22 +78,26 @@ public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
                 It.IsAny<SearchRequest?>()))
-            .ReturnsAsync([]);
+            .ReturnsAsync([new IndexerSearchResult { Title = "Book" }]);
         provider.Setup(value => value.SearchAsync(
                 It.Is<Indexer>(indexer => indexer.Name == "Offline"),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
                 It.IsAny<SearchRequest?>()))
-            .ThrowsAsync(new HttpRequestException("Indexer unavailable"));
+            .ThrowsAsync(timeout
+                ? new TaskCanceledException("HTTP timeout", new TimeoutException())
+                : new HttpRequestException("Indexer unavailable"));
         var workflow = CreateWorkflow(repository.Object, [provider.Object]);
 
         var response = await workflow.SearchIndexersWithDiagnosticsAsync("Book", isAutomaticSearch: true);
 
+        Assert.Equal("Book", Assert.Single(response.Results).Title);
         Assert.Equal(2, response.IndexerOutcomes.Count);
         Assert.Contains(response.IndexerOutcomes, outcome =>
             outcome.IndexerName == "Available" && outcome.Status == "Succeeded");
         Assert.Contains(response.IndexerOutcomes, outcome =>
-            outcome.IndexerName == "Offline" && outcome.Status == "Failed");
+            outcome.IndexerName == "Offline" && outcome.Status == "Failed"
+            && outcome.FailureReason == (timeout ? "IndexerTimeout" : "HttpRequestException"));
     }
 
     private static IndexerSearchWorkflow CreateWorkflow(

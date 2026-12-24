@@ -130,6 +130,13 @@ describe('WantedView image recache behavior', () => {
 
     expect(vm.hasActiveDownload({ id: 202 })).toBe(false)
     expect(vm.getStatusText({ id: 202 })).toBe('Missing')
+
+    const tracked = downloadsStore.downloads.find((download) => download.id === 'd-pending')!
+    tracked.status = 'Downloading'
+    tracked.progress = 99.949
+    expect(vm.getStatusText({ id: 101 })).toBe('Downloading (99%)')
+    tracked.metadata = { 'Recovery.State': 'RecoveryPending' }
+    expect(vm.getStatusText({ id: 101 })).toBe('Recovery pending')
   })
 
   it('renders the full wanted list without virtualization on mobile', async () => {

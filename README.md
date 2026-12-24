@@ -95,6 +95,8 @@ docker run -d \
 - `beta-X.Y.Z` - Specific beta version
 - `X.Y.Z` - Specific release version
 
+For this fork's Deluge path settings, Jackett connectivity checks and optional binhex VPN deployments, see the [Deluge and Jackett guide](DELUGE.md).
+
 **Docker Compose (Recommended):**
 ```yaml
 version: '3.8'

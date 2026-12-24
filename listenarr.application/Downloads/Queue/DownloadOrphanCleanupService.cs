@@ -87,6 +87,11 @@ namespace Listenarr.Application.Downloads.Queue
             foreach (var candidate in cleanupCandidates)
             {
                 var download = candidate.Download;
+                if (download.GetMetadataString("Recovery.State") == "RecoveryPending")
+                {
+                    // The reconciler already has a more specific diagnosis for this item.
+                    continue;
+                }
 
                 var reason = candidate.Reason == OrphanCleanupReason.MissingExternalId
                     ? "The tracked download has no client item identifier; its configured completed directory will be checked for recovery."

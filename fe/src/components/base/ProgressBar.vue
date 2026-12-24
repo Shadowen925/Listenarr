@@ -17,6 +17,7 @@
 -->
 <script setup lang="ts">
 import { computed } from 'vue'
+import { displayPercent } from '@/utils/progress'
 
 /**
  * ProgressBar Component
@@ -112,7 +113,7 @@ const displaySize = computed(() => {
     </div>
     <div v-if="(showPercentage && !indeterminate) || showSize" class="progress-info">
       <div v-if="showPercentage && !indeterminate" class="info-item">
-        <span class="percentage">{{ Math.round(value) }}%</span>
+        <span class="percentage">{{ displayPercent(value) }}%</span>
       </div>
       <div v-if="showSize && displaySize" class="info-item">
         <span class="size">{{ displaySize }}</span>

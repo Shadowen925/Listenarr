@@ -23,6 +23,14 @@ const TiB = 1024 ** 4
 const GiB = 1024 ** 3
 
 describe('ProgressBar', () => {
+  it.each([
+    [99.949, '99%'],
+    [100, '100%'],
+  ] as const)('shows transfer progress at %s', (value, label) => {
+    const wrapper = mount(ProgressBar, { props: { value, showPercentage: true } })
+    expect(wrapper.find('.percentage').text()).toBe(label)
+  })
+
   it('formats multi-terabyte sizes with the TB unit', () => {
     const wrapper = mount(ProgressBar, {
       props: { value: 50, downloaded: 1.5 * TiB, total: 3 * TiB, showSize: true },

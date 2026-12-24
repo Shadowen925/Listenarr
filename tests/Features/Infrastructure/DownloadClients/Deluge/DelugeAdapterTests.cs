@@ -239,6 +239,17 @@ namespace Listenarr.Tests.Features.Infrastructure.DownloadClients.Deluge
             Assert.Equal("completed", items[0].Status);
         }
 
+        [Theory]
+        [InlineData("""{"id":1,"result":{},"error":null}""")]
+        [InlineData("""{"id":1,"result":{"connected":false,"torrents":{}},"error":null}""")]
+        public async Task GetQueueAsync_IncompleteSnapshotCannotDeclareTrackedTorrentsMissing(string response)
+        {
+            _provider.GetRequiredService<DelugeApiMock>().UpdateUiResponseOverride = response;
+            var adapter = MockUtils.CreateDelugeAdapter(_provider);
+            await Assert.ThrowsAsync<DownloadClientAdapterPollingException>(
+                () => adapter.GetQueueAsync(_client, ["ABCDEF1234567890"]));
+        }
+
         [Fact]
         public async Task GetQueueAsync_WithIds_ThrowsPollingException_OnQueueRequestFailure()
         {
@@ -305,6 +316,32 @@ namespace Listenarr.Tests.Features.Infrastructure.DownloadClients.Deluge
 
             Assert.Single(items);
             Assert.Equal("downloading", items[0].Status);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("/data/deluge/incomplete/")]
+        public async Task AddAsync_OverridesDelugeInitialLocationOnlyWhenConfigured(string path)
+        {
+            var mock = _provider.GetRequiredService<DelugeApiMock>();
+            var client = await SaveLabelledClientAsync();
+            client.DownloadPath = path;
+            const string hash = "abcdef1234567890abcdef1234567890abcdef12";
+            const string magnet = "magnet:?xt=urn:btih:" + hash;
+            var submission = new PreparedTorrentSubmission(
+                "Book", "Author", "Book", "test", null, null, 100,
+                magnet, hash, null, magnet, null, []);
+
+            await MockUtils.CreateDelugeAdapter(_provider).AddAsync(client, submission, CancellationToken.None);
+
+            var options = mock.LastAddOptions;
+            Assert.Equal(path.Length > 0, options.TryGetProperty("download_location", out var location));
+            if (path.Length > 0)
+            {
+                Assert.Equal(path, location.GetString());
+            }
+            Assert.False(options.TryGetProperty("move_completed", out _));
+            Assert.False(options.TryGetProperty("move_completed_path", out _));
         }
 
         [Fact]

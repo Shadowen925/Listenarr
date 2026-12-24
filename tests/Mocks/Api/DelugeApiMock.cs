@@ -14,6 +14,7 @@ namespace Listenarr.Tests.Mocks.Api
         public bool FailRequests { get; set; } = false;
         public bool FailUpdateUi { get; set; } = false;
         public bool FailLabelAssignment { get; set; } = false;
+        public JsonElement LastAddOptions { get; private set; }
         public int RemoveTorrentCallCount { get; private set; }
         public string? LastRemovedTorrentId { get; private set; }
         public bool LastRemoveDeleteFiles { get; private set; }
@@ -35,6 +36,10 @@ namespace Listenarr.Tests.Mocks.Api
             if (document.RootElement.TryGetProperty("method", out var methodProp))
             {
                 var method = methodProp.GetString();
+                if (method == "core.add_torrent_magnet")
+                {
+                    LastAddOptions = document.RootElement.GetProperty("params")[1].Clone();
+                }
                 if (method == "core.remove_torrent")
                 {
                     RemoveTorrentCallCount++;
