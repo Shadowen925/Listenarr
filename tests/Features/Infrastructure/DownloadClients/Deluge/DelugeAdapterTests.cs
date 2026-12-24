@@ -198,6 +198,30 @@ namespace Listenarr.Tests.Features.Infrastructure.DownloadClients.Deluge
             Assert.Contains(_client.Password, mock.GetLastContent());
         }
 
+        [Theory]
+        [InlineData(99.95, "paused")]
+        [InlineData(100.0, "completed")]
+        public async Task PausedTorrent_QueueAndImportAgreeOnCompletion(double progress, string expectedStatus)
+        {
+            var client = await SaveLabelledClientAsync();
+            var mock = _provider.GetRequiredService<DelugeApiMock>();
+            mock.UpdateUiResponseOverride = BuildUpdateUiResponse("Paused", progress, "listenarr");
+            var adapter = MockUtils.CreateDelugeAdapter(_provider);
+            var download = new Download { Id = "tracked-book", DownloadClientId = client.Id };
+            const string hash = "ABCDEF1234567890";
+            download.SetExternalId(hash);
+
+            var queueItem = Assert.Single(await adapter.GetQueueAsync(client, [hash], CancellationToken.None));
+            Assert.Equal(expectedStatus, queueItem.Status);
+
+            // A fresh Deluge response must take precedence over stale progress from the last poll.
+            queueItem.Status = "downloading";
+            var item = await adapter.GetImportItemAsync(client, download, queueItem, null, CancellationToken.None);
+            Assert.Equal(hash, item.Id);
+            Assert.Equal(expectedStatus, item.Status);
+            Assert.Equal("/downloads/Book.m4b", item.ContentPath);
+        }
+
         [Fact]
         public async Task GetImportItemAsync_MatchesQueueItemByExternalClientId()
         {

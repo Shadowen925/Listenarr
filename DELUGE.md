@@ -4,8 +4,15 @@
 
 1. In Deluge choose an unfinished directory and enable moving completed torrents to a separate folder. Check the Label plugin for overrides.
 2. In Listenarr leave the Deluge **Download Path** blank to inherit those defaults. This field overrides the initial location for new transfers. Existing torrents retain their save paths.
-3. Mount completed downloads in Listenarr. For example, if Deluge sees a shared directory at `/data/deluge/completed/` and Listenarr sees it at `/downloads/deluge/completed/`, add a remote path mapping for that pair. Keep the library separate.
-4. Verify a test transfer by hash, check its final directory and play the imported book before enabling automatic removal. If Deluge lost a partial torrent, restore it at the existing location and force a recheck.
+3. Mount both download directories in Listenarr. If the containers see different paths for the same storage, add remote path mappings for the Deluge client. For example, when Deluge's `/data` and Listenarr's `/downloads` point to the same share, use these mappings. Keep Listenarr's library separate.
+
+   | Deluge remote path | Listenarr local path |
+   | --- | --- |
+   | `/data/deluge/incomplete/` | `/downloads/deluge/incomplete/` |
+   | `/data/deluge/completed/` | `/downloads/deluge/completed/` |
+
+4. Keep completed books visible to Listenarr. Deluge can remove a torrent between polls if it stops and removes at a ratio of zero. In Deluge's Label plugin, open the label matching Listenarr's category, enable its queue settings, preserve automatic management and the desired stop ratio, and clear **Remove at ratio**. Leave other labels alone. With a stop ratio of zero the finished torrent should pause at 100%.
+5. For a test, set Listenarr's completed download removal policy to **None**. Confirm the same torrent hash survives a Listenarr restart. Verify the move to the completed directory, the library copy and playback before enabling cleanup. If Deluge lost a partial torrent, restore it at the existing location and force a recheck.
 
 ## Optional VPN routing
 

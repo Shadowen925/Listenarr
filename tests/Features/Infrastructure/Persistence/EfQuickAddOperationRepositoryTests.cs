@@ -9,6 +9,116 @@ namespace Listenarr.Tests.Features.Infrastructure.Persistence;
 public sealed class EfQuickAddOperationRepositoryTests : BaseTests
 {
     [Fact]
+    public async Task QuickAddSearches_AreOrderedAndSeparateFromScheduledRetries()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<ListenArrDbContext>().UseSqlite(connection).Options;
+        await using var db = new ListenArrDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+        var profile = new QualityProfile { Name = "Test" };
+        var books = Enumerable.Range(0, 5).Select(i => new Audiobook
+        {
+            Title = $"Book {i}",
+            QualityProfile = profile,
+            Monitored = i != 3,
+            LastSearchTime = i == 4 ? DateTime.UnixEpoch : null
+        }).ToArray();
+        db.Audiobooks.AddRange(books);
+        await db.SaveChangesAsync();
+        var interrupted = NewOperation(books[2].Id, "interrupted", DateTime.UnixEpoch);
+        interrupted.State = QuickAddOperationState.Searching;
+        db.QuickAddOperations.AddRange(
+            NewOperation(books[1].Id, "pending"),
+            interrupted,
+            NewOperation(books[3].Id, "unmonitored", DateTime.UnixEpoch),
+            NewOperation(books[4].Id, "retry", DateTime.UnixEpoch));
+        await db.SaveChangesAsync();
+
+        var operations = new EfQuickAddOperationRepository(db);
+        var repository = new Listenarr.Infrastructure.Persistence.Repositories.AudiobookRepository(db);
+        var due = await repository.GetMonitoredAudiobooksForSearchAsync(DateTime.UtcNow);
+        Assert.Equal([books[0].Id, books[4].Id], due.Select(book => book.Id).Order());
+        Assert.Equal(books[2].Id, await operations.GetNextSearchAudiobookIdAsync());
+        books[2].LastSearchTime = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        Assert.Equal(books[1].Id, await operations.GetNextSearchAudiobookIdAsync());
+        books[1].Monitored = false;
+        await db.SaveChangesAsync();
+        Assert.Null(await operations.GetNextSearchAudiobookIdAsync());
+    }
+
+    [Theory]
+    [InlineData("download", QuickAddOperationState.ImportPending)]
+    [InlineData("manual-import", QuickAddOperationState.Downloading)]
+    [InlineData("manual-import", QuickAddOperationState.FailedNeedsAttention)]
+    [InlineData("manual-import", QuickAddOperationState.NoMatchingReleases)]
+    public async Task ReconcileImportedAsync_RequiresRegistrationAndMatchingSuccessAfterWorkEnds(
+        string source, QuickAddOperationState state)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<ListenArrDbContext>().UseSqlite(connection).Options;
+        await using var db = new ListenArrDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+        var book = new Audiobook { Title = "Test recording" };
+        db.Audiobooks.Add(book);
+        await db.SaveChangesAsync();
+        var operation = NewOperation(book.Id, "import-recovery");
+        operation.State = state;
+        operation.DownloadId = "download-a";
+        operation.FailureReason = "Stale status";
+        db.QuickAddOperations.Add(operation);
+        var manual = source == "manual-import";
+        var history = new History
+        {
+            AudiobookId = book.Id,
+            AudiobookTitle = book.Title,
+            EventType = manual ? "File Added" : HistoryEvents.Imported,
+            Source = manual ? source : "DownloadImport",
+            DownloadId = manual ? null : "DOWNLOAD-A",
+            Outcome = HistoryOutcome.Succeeded,
+            Timestamp = DateTime.UtcNow
+        };
+        db.History.Add(history);
+        await db.SaveChangesAsync();
+        var repository = new EfQuickAddOperationRepository(db);
+        Assert.Equal(0, await repository.ReconcileImportedAsync());
+
+        var boundary = Path.GetTempPath();
+        var path = Path.Combine(boundary, "Test recording.m4b");
+        var file = AudiobookFile.CreateUnresolved(path);
+        file.AudiobookId = book.Id;
+        file.Size = 1024;
+        file.Source = source;
+        file.CreatedAt = history.Timestamp.AddSeconds(-1);
+        file.ApplyPathIdentity(path, AudiobookFilePathIdentity.CreateValid(
+            path, FileSystemPathSemantics.CurrentHostDefault, FileSystemCaseSensitivityMode.Auto, boundary));
+        file.ApplyPhysicalObjectIdentity("test-recording", DateTime.UtcNow);
+        db.AudiobookFiles.Add(file);
+        history.DownloadId = "OTHER";
+        history.Source = "Scan";
+        await db.SaveChangesAsync();
+        Assert.Equal(0, await repository.ReconcileImportedAsync());
+
+        history.DownloadId = manual ? null : "DOWNLOAD-A";
+        history.Source = manual ? source : "DownloadImport";
+        var active = new Download { AudiobookId = book.Id, Status = DownloadStatus.Downloading };
+        db.Downloads.Add(active);
+        await db.SaveChangesAsync();
+        Assert.Equal(0, await repository.ReconcileImportedAsync());
+
+        db.Downloads.Remove(active);
+        await db.SaveChangesAsync();
+        Assert.Equal(1, await repository.ReconcileImportedAsync());
+        Assert.Equal(0, await repository.ReconcileImportedAsync());
+        Assert.Empty(await repository.GetUnresolvedAsync());
+        var resolved = await db.QuickAddOperations.AsNoTracking().SingleAsync();
+        Assert.Equal(QuickAddOperationState.Imported, resolved.State);
+        Assert.Null(resolved.FailureReason);
+    }
+
+    [Fact]
     public async Task AdvanceAsync_IsDurableAndRejectsStaleStateRegression()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

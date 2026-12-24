@@ -184,6 +184,39 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
     }
 
     [Fact]
+    public async Task QuickAddSearch_DoesNotSubmitAgainWhileTheSameBookIsBeingSearched()
+    {
+        using var fixture = new Fixture(("match", 100));
+        var id = fixture.Audiobook.Id;
+        fixture.QuickAddOperations.Setup(repository =>
+            repository.GetNextSearchAudiobookIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(id);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.DownloadRepository.Setup(repository =>
+                repository.GetByAudiobookIdAsync(id, It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                entered.TrySetResult();
+                await resume.Task;
+                return [];
+            });
+
+        var search = fixture.Processor.RunQuickAddCycleAsync(CancellationToken.None);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await fixture.Processor.SearchAudiobookAsync(id, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+        await search;
+        Assert.Equal(["match"], fixture.SubmissionOrder);
+    }
+
+    [Fact]
     public async Task SearchAudiobookAsync_FallsBackToNextRankedReleaseAfterClientUnavailable()
     {
         using var fixture = new Fixture(("best", 100), ("next", 80));

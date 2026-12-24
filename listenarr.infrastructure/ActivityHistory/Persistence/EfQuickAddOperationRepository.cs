@@ -1,3 +1,4 @@
+using Listenarr.Domain.Common;
 using Listenarr.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -37,6 +38,66 @@ public sealed class EfQuickAddOperationRepository(ListenArrDbContext db)
             .Where(operation => operation.State != QuickAddOperationState.Imported)
             .OrderByDescending(operation => operation.UpdatedAt)
             .ToListAsync(cancellationToken);
+
+    public Task<int?> GetNextSearchAudiobookIdAsync(CancellationToken cancellationToken = default) =>
+        db.PendingQuickAddSearches()
+            .OrderBy(operation => operation.UpdatedAt)
+            .ThenBy(operation => operation.AudiobookId)
+            .Select(operation => (int?)operation.AudiobookId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<int> ReconcileImportedAsync(CancellationToken cancellationToken = default)
+    {
+        // Manual imports and jobs created before the Quick Add link was recorded
+        // can finish without notifying the operation. Never infer success solely
+        // from a missing client item or a matching title.
+        var candidates = db.QuickAddOperations.Where(operation =>
+            operation.State != QuickAddOperationState.Imported
+            && !db.Downloads.Any(download =>
+                download.AudiobookId == operation.AudiobookId
+                && download.Status != DownloadStatus.Moved
+                && download.Status != DownloadStatus.Failed)
+            && !db.DownloadProcessingJobs.Any(job =>
+                (job.QuickAddOperationId == operation.Id || job.Id == operation.ProcessingJobId)
+                && job.Status != ProcessingJobStatus.Completed
+                && job.Status != ProcessingJobStatus.Failed)
+            && db.AudiobookFiles.Any(file =>
+                file.AudiobookId == operation.AudiobookId
+                && file.CreatedAt >= operation.CreatedAt
+                && file.Size > 0
+                && file.PathIdentityState == PathIdentityState.Valid
+                && file.PhysicalObjectIdentity != null
+                && db.History.Any(history =>
+                    history.AudiobookId == operation.AudiobookId
+                    && history.Timestamp >= file.CreatedAt
+                    && history.Outcome == HistoryOutcome.Succeeded
+                    && ((history.EventType == HistoryEvents.Imported
+                            && operation.DownloadId != null
+                            && history.DownloadId == operation.DownloadId.ToUpper())
+                        || (file.Source == "manual-import"
+                            && history.Source == "manual-import"
+                            && history.EventType == "File Added")))));
+
+        var now = DateTime.UtcNow;
+        if (db.Database.IsRelational())
+        {
+            return await candidates.ExecuteUpdateAsync(setters => setters
+                .SetProperty(operation => operation.State, QuickAddOperationState.Imported)
+                .SetProperty(operation => operation.FailureReason, (string?)null)
+                .SetProperty(operation => operation.UpdatedAt, now), cancellationToken);
+        }
+
+        var matches = await candidates.ToListAsync(cancellationToken);
+        foreach (var operation in matches)
+        {
+            operation.State = QuickAddOperationState.Imported;
+            operation.FailureReason = null;
+            operation.UpdatedAt = now;
+        }
+        if (matches.Count > 0)
+            await db.SaveChangesAsync(cancellationToken);
+        return matches.Count;
+    }
 
     public async Task<bool> AdvanceAsync(
         int audiobookId,

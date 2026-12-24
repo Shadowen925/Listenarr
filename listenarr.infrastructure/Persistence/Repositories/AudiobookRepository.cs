@@ -458,10 +458,12 @@ namespace Listenarr.Infrastructure.Persistence.Repositories
 
         public async Task<List<Audiobook>> GetMonitoredAudiobooksForSearchAsync(DateTime cutoff, System.Threading.CancellationToken ct = default)
         {
+            var pending = _db.PendingQuickAddSearches().Select(operation => operation.AudiobookId);
             return await _db.Audiobooks
                 .Include(a => a.QualityProfile)
                 .Where(a => a.Monitored &&
                             a.QualityProfileId != null &&
+                            !pending.Contains(a.Id) &&
                             (a.LastSearchTime == null || a.LastSearchTime < cutoff))
                 .ToListAsync(ct);
         }

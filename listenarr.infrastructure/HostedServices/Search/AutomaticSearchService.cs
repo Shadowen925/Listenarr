@@ -27,6 +27,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
         IWorkerCycleRunner cycleRunner) : BackgroundService
     {
         private static readonly TimeSpan SearchCheckInterval = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan QuickAddInterval = TimeSpan.FromSeconds(5);
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
@@ -34,12 +35,20 @@ namespace Listenarr.Infrastructure.HostedServices.Search
                 "AutomaticSearchService started. Checking for due monitored audiobooks every {Minutes} minutes",
                 SearchCheckInterval.TotalMinutes);
 
-            await cycleRunner.RunPeriodicAsync(
+            // One new book at a time, independently of the scheduled backlog.
+            var quickAdds = cycleRunner.RunPeriodicAsync(
+                "QuickAddSearch",
+                initialDelay: QuickAddInterval,
+                intervalProvider: () => QuickAddInterval,
+                runCycle: processor.RunQuickAddCycleAsync,
+                stoppingToken);
+            var scheduled = cycleRunner.RunPeriodicAsync(
                 nameof(AutomaticSearchService),
                 initialDelay: SearchCheckInterval,
                 intervalProvider: () => SearchCheckInterval,
                 runCycle: processor.RunCycleAsync,
                 stoppingToken);
+            await Task.WhenAll(quickAdds, scheduled);
 
             logger.LogInformation("AutomaticSearchService stopped");
         }

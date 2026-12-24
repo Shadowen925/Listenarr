@@ -6,6 +6,8 @@ public interface IQuickAddOperationRepository
     Task<QuickAddOperation?> GetByRequestKeyAsync(string requestKey, CancellationToken cancellationToken = default);
     Task<QuickAddOperation?> GetByAudiobookIdAsync(int audiobookId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<QuickAddOperation>> GetUnresolvedAsync(CancellationToken cancellationToken = default);
+    Task<int> ReconcileImportedAsync(CancellationToken cancellationToken = default);
+    Task<int?> GetNextSearchAudiobookIdAsync(CancellationToken cancellationToken = default);
     Task<bool> AdvanceAsync(
         int audiobookId,
         QuickAddOperationState state,

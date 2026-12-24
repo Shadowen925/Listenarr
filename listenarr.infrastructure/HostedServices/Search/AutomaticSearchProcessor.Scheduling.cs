@@ -5,10 +5,35 @@ namespace Listenarr.Infrastructure.HostedServices.Search;
 
 public partial class AutomaticSearchProcessor
 {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> _searching = new();
+
+    public async Task RunQuickAddCycleAsync(CancellationToken cancellationToken)
+    {
+        using var scope = _serviceScopeFactory.CreateScope();
+        var operations = scope.ServiceProvider.GetRequiredService<IQuickAddOperationRepository>();
+        var id = await operations.GetNextSearchAudiobookIdAsync(cancellationToken);
+        if (id.HasValue)
+            await SearchAudiobookAsync(id.Value, cancellationToken);
+    }
+
     public async Task SearchAudiobookAsync(
         int audiobookId,
         CancellationToken cancellationToken,
         AutomaticSearchTrigger trigger = AutomaticSearchTrigger.Immediate)
+    {
+        if (!_searching.TryAdd(audiobookId, 0))
+            return;
+        try
+        {
+            await SearchOneAsync(audiobookId, cancellationToken, trigger);
+        }
+        finally
+        {
+            _searching.TryRemove(audiobookId, out _);
+        }
+    }
+
+    private async Task SearchOneAsync(int audiobookId, CancellationToken cancellationToken, AutomaticSearchTrigger trigger)
     {
         using var scope = _serviceScopeFactory.CreateScope();
         var audiobookRepository = scope.ServiceProvider.GetRequiredService<IAudiobookRepository>();
@@ -97,6 +122,10 @@ public partial class AutomaticSearchProcessor
         var settings = await configurationService.GetApplicationSettingsAsync();
         ValidateSearchInterval(settings.AutomaticSearchIntervalHours);
 
+        var reconciled = await quickAddOperations.ReconcileImportedAsync(stoppingToken);
+        if (reconciled > 0)
+            _logger.LogInformation("Resolved {Count} Quick Add operations from registered imports", reconciled);
+
         var cutoffTime = DateTime.UtcNow.AddHours(-settings.AutomaticSearchIntervalHours);
         var monitoredAudiobooks = await audiobookRepository.GetMonitoredAudiobooksForSearchAsync(cutoffTime, stoppingToken);
         var indexersQueried = (await indexerRepository.GetEnabledAsync(true, stoppingToken))
@@ -121,6 +150,8 @@ public partial class AutomaticSearchProcessor
         {
             if (stoppingToken.IsCancellationRequested)
                 break;
+            if (!_searching.TryAdd(audiobook.Id, 0))
+                continue;
 
             try
             {
@@ -149,6 +180,10 @@ public partial class AutomaticSearchProcessor
             catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
             {
                 _logger.LogError(ex, "Error processing audiobook '{Title}' (ID: {Id})", audiobook.Title, audiobook.Id);
+            }
+            finally
+            {
+                _searching.TryRemove(audiobook.Id, out _);
             }
         }
 
