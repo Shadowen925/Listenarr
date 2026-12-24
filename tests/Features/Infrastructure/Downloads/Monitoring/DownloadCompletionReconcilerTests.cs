@@ -129,21 +129,23 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
                 timeProvider.Advance(TimeSpan.FromSeconds(60));
                 var recovered = await reconciler.ReconcileAsync(client, [download], settings, CancellationToken.None);
 
+                Assert.Equal("tracked-dune-missing-torrent", download.Id);
+                Assert.Equal("MissingFromClient", download.GetMetadataString("Recovery.ClientPresence"));
                 if (downloaded < download.TotalSize)
                 {
                     Assert.Empty(recovered);
                     Assert.Equal(DownloadStatus.Downloading, download.Status);
                     Assert.Contains("recheck", download.GetMetadataString("Recovery.Reason"));
-                    return;
+                    Assert.Null(download.GetMetadataString(Download.RecoveredSourceFilesMetadataKey));
                 }
-
-                Assert.Contains(download.Id, recovered);
-                Assert.Equal(DownloadStatus.Completed, download.Status);
-                Assert.Equal("tracked-dune-missing-torrent", download.Id);
-                Assert.Equal("ImportPending", download.GetMetadataString("Recovery.State"));
-                Assert.Equal("MissingFromClient", download.GetMetadataString("Recovery.ClientPresence"));
-                Assert.Equal(file, System.Text.Json.JsonSerializer.Deserialize<List<string>>(
-                    download.GetMetadataString(Download.RecoveredSourceFilesMetadataKey)!)!.Single());
+                else
+                {
+                    Assert.Contains(download.Id, recovered);
+                    Assert.Equal(DownloadStatus.Completed, download.Status);
+                    Assert.Equal("ImportPending", download.GetMetadataString("Recovery.State"));
+                    Assert.Equal(file, System.Text.Json.JsonSerializer.Deserialize<List<string>>(
+                        download.GetMetadataString(Download.RecoveredSourceFilesMetadataKey)!)!.Single());
+                }
             }
             finally
             {
