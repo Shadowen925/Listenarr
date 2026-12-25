@@ -2,11 +2,16 @@ name: Run Tests
 
 on:
   push:
-    branches: [ beta, main, canary, feature/* ]
+    # The integration image calls this same suite on every push to its branch.
+    branches: [ beta, main, canary, feature/*, '!feature/deluge-audiobookshelf' ]
   pull_request:
     branches: [ beta, main, canary ]
     types: [ opened, synchronize, reopened ]
   workflow_call:
+    inputs:
+      share_frontend:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,7 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
+          cache-dependency-path: fe/package-lock.json
 
       - name: Restore
         run: dotnet restore listenarr.slnx
@@ -121,7 +127,17 @@ jobs:
           fi
 
       - name: Publish API (linux-x64)
-        run: dotnet publish ${{ env.API_PROJECT }} -c Release -r linux-x64 --no-restore --self-contained true /p:PublishSingleFile=true -o listenarr.api/publish/linux-x64
+        run: dotnet publish ${{ env.API_PROJECT }} -c Release -r linux-x64 --no-restore --self-contained true /p:PublishSingleFile=true /p:UsePrebuiltFrontend=true -o listenarr.api/publish/linux-x64
+
+      - name: Share tested frontend with image build
+        if: inputs.share_frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-frontend
+          path: fe/dist/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
   backend-tests-windows:
     runs-on: windows-2025

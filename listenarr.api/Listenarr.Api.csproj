@@ -55,8 +55,9 @@
     <Message Importance="high" Text="Building frontend (fe) at $(FrontendDir)" />
 
     
-    <Exec WorkingDirectory="$(FrontendDir)" Command="npm ci" />
-    <Exec WorkingDirectory="$(FrontendDir)" Command="npm run build" />
+    <Exec WorkingDirectory="$(FrontendDir)" Command="npm ci" Condition="'$(UsePrebuiltFrontend)'!='true'" />
+    <Exec WorkingDirectory="$(FrontendDir)" Command="npm run build" Condition="'$(UsePrebuiltFrontend)'!='true'" />
+    <Error Condition="!Exists('$(FrontendDist)/index.html')" Text="Missing frontend build in $(FrontendDist)." />
 
     
     <MakeDir Directories="$(MSBuildProjectDirectory)\wwwroot" Condition="!Exists('$(MSBuildProjectDirectory)\wwwroot')" />

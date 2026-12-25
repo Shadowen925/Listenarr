@@ -16,6 +16,8 @@ concurrency:
 jobs:
   tests:
     uses: ./.github/workflows/run-tests.yml
+    with:
+      share_frontend: true
 
   publish:
     needs: tests
@@ -31,22 +33,14 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Download tested frontend
+        uses: actions/download-artifact@v4
         with:
-          node-version: 24
+          name: tested-frontend
+          path: fe/dist
 
-      - name: Restore solution
-        run: dotnet restore listenarr.slnx
-
-      - name: Build solution
-        run: dotnet build listenarr.slnx --no-restore --configuration Release
-
-      - name: Build frontend
-        working-directory: fe
-        run: |
-          npm ci
-          npm run build
+      - name: Restore API dependencies
+        run: dotnet restore listenarr.api/Listenarr.Api.csproj
 
       - name: Publish Docker runtime payloads
         shell: bash
@@ -56,7 +50,12 @@ jobs:
             if [ "$arch" = "amd64" ]; then rid=linux-x64; else rid=linux-arm64; fi
             dotnet publish listenarr.api/Listenarr.Api.csproj \
               -c Release -r "$rid" --no-restore --self-contained false \
-              /p:UseAppHost=false -o "listenarr.api/docker-publish/$arch"
+              /p:UseAppHost=false /p:UsePrebuiltFrontend=true -o "listenarr.api/docker-publish/$arch"
+            # The SDK may add compressed .br and .gz versions alongside the originals.
+            test -s fe/dist/index.html
+            while IFS= read -r -d '' file; do
+              cmp "$file" "listenarr.api/docker-publish/$arch/wwwroot/${file#fe/dist/}"
+            done < <(find fe/dist -type f -print0)
 
             bot_dir="listenarr.api/docker-publish/$arch/tools/discord-bot"
             if [ ! -d "$bot_dir" ]; then
@@ -81,10 +80,29 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build and publish tested integration image
+        id: image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: listenarr.api/Dockerfile.runtime
           platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,scope=listenarr-deluge-abs
+          cache-to: type=gha,mode=max,scope=listenarr-deluge-abs,ignore-error=true
           push: true
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           tags: ghcr.io/shadowen925/listenarr:deluge-abs
+
+      - name: Verify published tag and Linux platforms
+        shell: bash
+        env:
+          EXPECTED_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image=ghcr.io/shadowen925/listenarr:deluge-abs
+          test -n "$EXPECTED_DIGEST"
+          digest=$(docker buildx imagetools inspect "$image" | awk '$1 == "Digest:" {print $2}')
+          test "$digest" = "$EXPECTED_DIGEST"
+          docker buildx imagetools inspect "$image" --raw | jq -e '
+            [.manifests[].platform | select(.os == "linux") | .architecture] |
+            (index("amd64") != null and index("arm64") != null)'
+          echo "Verified $image at $digest for Linux AMD64 and ARM64" >> "$GITHUB_STEP_SUMMARY"
