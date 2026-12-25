@@ -10,19 +10,38 @@ namespace Listenarr.Application.Search.Matching
         private static bool IsCollection(string? title) =>
             title != null && CollectionMarker().IsMatch(title);
 
-        // A single word like "Hero" can occur inside many unrelated titles.
-        private static bool NeedsAuthorConfirmation(Audiobook book) =>
+        // Torznab can put the book title in Artist when a release uses "Title - Author".
+        // In that case a matching title alone says nothing about the credited author.
+        private static bool NeedsAuthorConfirmation(Audiobook book, SearchResult result) =>
             book.Authors?.Any(author => !string.IsNullOrWhiteSpace(author)) == true
-            && SignificantTokens(book.Title).Count == 1;
+            && (SignificantTokens(book.Title).Count == 1
+                || ContainsTitle(result.Artist ?? "", book.Title ?? "")
+                || (result.Title?.Contains(" - ", StringComparison.Ordinal) == true
+                    && string.Equals(result.DownloadType, "Torrent", StringComparison.OrdinalIgnoreCase)));
 
         private static bool HasDifferentNarrator(Audiobook book, SearchResult result) =>
             book.Narrators?.Any(name => !string.IsNullOrWhiteSpace(name)) == true
             && !string.IsNullOrWhiteSpace(result.Narrator)
             && Normalize(result.Narrator).Trim() is not ("unknown" or "unknown narrator");
 
+        // A title-only result may be useful in manual search. Automation must establish
+        // the author independently when the library has one, or match the exact ASIN.
+        public static AudiobookMatchEvidence EvaluateAutomatic(Audiobook book, SearchResult result)
+        {
+            var match = EvaluateIdentity(book, result);
+            if (!match.IsAccepted || match.PositiveEvidence.Contains("AuthorMatch")
+                || match.PositiveEvidence.Contains("AsinMatch")
+                || book.Authors?.Any(name => !string.IsNullOrWhiteSpace(name)) != true)
+            {
+                return match;
+            }
+
+            return match with { IsAccepted = false, Confidence = 0, Conflicts = ["UnconfirmedAuthor"] };
+        }
+
         public static IEnumerable<QualityScore> RankEligible(Audiobook book, IEnumerable<QualityScore> scores) =>
             scores.Where(score => !score.IsRejected)
-                .Select(score => (Score: score, Match: EvaluateIdentity(book, score.SearchResult)))
+                .Select(score => (Score: score, Match: EvaluateAutomatic(book, score.SearchResult)))
                 .Where(item => item.Match.IsAccepted)
                 .OrderByDescending(item => item.Match.Confidence)
                 .ThenByDescending(item => item.Match.PositiveEvidence.Contains("NarratorMatch"))

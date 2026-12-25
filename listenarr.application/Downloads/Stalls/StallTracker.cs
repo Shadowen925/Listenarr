@@ -55,6 +55,7 @@ namespace Listenarr.Application.Downloads.Stalls
             if (lastProgressAt == null
                 || lastBytes == null
                 || download.DownloadedSize >= lastBytes.Value + policy.MinimumProgressBytes
+                || (NearCompletion(download) && download.DownloadedSize > lastBytes.Value)
                 || download.DownloadedSize < lastBytes.Value)
             {
                 download.Metadata[StallMetadataKeys.LastProgressBytes] = download.DownloadedSize.ToString(CultureInfo.InvariantCulture);
@@ -73,9 +74,11 @@ namespace Listenarr.Application.Downloads.Stalls
 
             var idle = nowUtc - lastProgressAt.Value;
             var metadataPending = download.TotalSize <= 0 && download.DownloadedSize <= 0;
+            // Give the last pieces an extra stall window and count even small advances.
+            var timeout = TimeSpan.FromMinutes(policy.StalledTimeoutMinutes * (NearCompletion(download) ? 2d : 1d));
             var verdict = metadataPending
                 ? (idle >= TimeSpan.FromMinutes(policy.MetadataTimeoutMinutes) ? StallVerdict.Stalled : StallVerdict.MetadataPending)
-                : (idle >= TimeSpan.FromMinutes(policy.StalledTimeoutMinutes) ? StallVerdict.Stalled : StallVerdict.None);
+                : (idle >= timeout ? StallVerdict.Stalled : StallVerdict.None);
 
             ApplyState(download, verdict, metadataPending, idle, nowUtc);
             return verdict;
@@ -109,6 +112,9 @@ namespace Listenarr.Application.Downloads.Stalls
                 "The client did not report this download in its queue. It may have been removed, or its label/category no longer matches this client's filter.";
             return StallVerdict.MissingFromClient;
         }
+
+        private static bool NearCompletion(Download download) =>
+            download.TotalSize > 0 && download.DownloadedSize >= download.TotalSize * 0.95;
 
         public static int GetReplacementAttempts(Download download) =>
             (int?)ReadLong(download, StallMetadataKeys.ReplacementAttempts) ?? 0;

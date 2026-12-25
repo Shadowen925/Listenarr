@@ -17,6 +17,7 @@ internal static class SearchRegistrationExtensions
     public static IServiceCollection AddSearchServices(this IServiceCollection services)
     {
         services.AddScoped<IIndexerSearchProvider, InternetArchiveSearchProvider>();
+        services.AddSingleton<TorznabRequests>();
         services.AddScoped<IIndexerSearchProvider, TorznabNewznabSearchProvider>();
         services.AddScoped<IIndexerSearchProvider, MyAnonamouseSearchProvider>();
         services.AddScoped<IMyAnonamouseConnectionTester, MyAnonamouseConnectionTester>();

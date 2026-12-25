@@ -108,7 +108,7 @@ public partial class AutomaticSearchProcessor
                 && queryResults.Any(result => excluded?.Matches(result) != true
                     && (!string.Equals(result.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
                         || (result.Seeders ?? 0) >= (audiobook.QualityProfile?.MinimumSeeders ?? 0))
-                    && Listenarr.Application.Search.Matching.AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result)))
+                    && Listenarr.Application.Search.Matching.AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted))
             {
                 break;
             }

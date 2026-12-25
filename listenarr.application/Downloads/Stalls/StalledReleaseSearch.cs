@@ -13,6 +13,7 @@ public sealed class StalledReleaseSearch(
     private DateTimeOffset _started = clock.GetUtcNow();
     private Task<List<IndexerSearchResult>>? _lookup;
 
+    internal ReplacementSearchSummary Summary { get; } = new();
     public string DownloadId => downloadId;
     public bool Expired => clock.GetUtcNow() - _started >= TimeSpan.FromMinutes(5);
     internal string? CurrentQuery { get; private set; }

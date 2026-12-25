@@ -154,7 +154,7 @@ namespace Listenarr.Application.Downloads.Submission
             var searchResults = await searchService.SearchAsync(searchQuery, isAutomaticSearch: true);
             var excluded = await ReleaseRejectionSet.LoadAsync(releaseRejections, audiobookId);
             searchResults = searchResults?.Where(result => !excluded.Matches(result)
-                && AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result)).ToList() ?? [];
+                && AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted).ToList() ?? [];
 
             if (searchResults == null || !searchResults.Any())
             {

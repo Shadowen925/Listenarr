@@ -8,6 +8,39 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
     public class AudiobookSearchResultMatcherTests : BaseTests
     {
         [Theory]
+        [InlineData("City of Dragons", null, false)]
+        [InlineData("City of Dragons", "B123456789", true)]
+        [InlineData("City of Dragons - Robin Hobb", null, true)]
+        [InlineData("City of Dragons - Kelli Stanley", null, false)]
+        [InlineData("The Royal Assassin - Adele Jordan", null, false)]
+        public void AutomaticSearch_RequiresPositiveAuthorEvidenceOrExactAsin(string name, string? asin, bool expected)
+        {
+            var book = new Audiobook { Title = name.Contains("Assassin") ? "Royal Assassin" : "City of Dragons", Authors = ["Robin Hobb"], Asin = "B123456789" };
+            var result = new SearchResult { Title = name, Artist = "Unknown Author", Asin = asin };
+            Assert.Equal(expected, AudiobookSearchResultMatcher.EvaluateAutomatic(book, result).IsAccepted);
+        }
+
+        [Theory]
+        [InlineData("City of Dragons", "City of Dragons", "Kelli Stanley", false)]
+        [InlineData("Royal Assassin", "The Royal Assassin", "Adele Jordan", false)]
+        [InlineData("City of Dragons", "City of Dragons", "Robin Hobb", true)]
+        [InlineData("Royal Assassin", "Robin Hobb", "Royal Assassin", true)]
+        public void TitleFirstTorrent_RequiresMatchingAuthor(string title, string artist, string album, bool expected)
+        {
+            var book = new Audiobook { Title = title, Authors = ["Robin Hobb"] };
+            var result = new SearchResult
+            {
+                Title = $"{artist} - {album} [MP3] [64 Kbps]",
+                Artist = artist,
+                Album = album,
+                DownloadType = "Torrent"
+            };
+
+            Assert.Equal(expected, AudiobookSearchResultMatcher.MatchesIdentity(book, result));
+            Assert.Equal(expected, AudiobookSearchResultMatcher.RankEligible(book, [new QualityScore { SearchResult = result }]).Any());
+        }
+
+        [Theory]
         [InlineData("The Lost Hero", false)]
         [InlineData("Hero - Alethea Kontis", true)]
         public void MatchesIdentity_RequiresCorroborationForOneWordTitle(string release, bool expected)

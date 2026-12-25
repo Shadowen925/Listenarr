@@ -12,7 +12,7 @@ public partial class AutomaticSearchProcessor
         IReadOnlyCollection<SearchResult> results)
     {
         var matches = results
-            .Where(result => AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result))
+            .Where(result => AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted)
             .ToList();
         var rejectedCount = results.Count - matches.Count;
         if (rejectedCount > 0)

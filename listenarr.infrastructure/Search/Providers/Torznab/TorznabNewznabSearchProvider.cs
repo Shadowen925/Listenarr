@@ -26,6 +26,7 @@ namespace Listenarr.Infrastructure.Search.Providers.Torznab;
 /// </summary>
 public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
 {
+    private readonly TorznabRequests _requests;
     private readonly HttpClient _httpClient;
     private readonly ILogger<TorznabNewznabSearchProvider> _logger;
 
@@ -33,8 +34,10 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
 
     public TorznabNewznabSearchProvider(
         HttpClient httpClient,
-        ILogger<TorznabNewznabSearchProvider> logger)
+        ILogger<TorznabNewznabSearchProvider> logger,
+        TorznabRequests? requests = null)
     {
+        _requests = requests ?? new TorznabRequests();
         _httpClient = httpClient;
         _logger = logger;
     }
@@ -52,24 +55,8 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
             var redactedUrl = LogRedaction.RedactText(url, LogRedaction.GetSensitiveValuesFromEnvironment().Concat(new[] { indexer.ApiKey ?? string.Empty }));
             _logger.LogDebug("Indexer API URL: {Url}", redactedUrl);
 
-            // Make HTTP request with User-Agent header
-            using var requestMessage = new HttpRequestMessage(HttpMethod.Get, url);
-            var version = typeof(TorznabNewznabSearchProvider).Assembly.GetName().Version?.ToString() ?? "0.0.0";
-            var userAgent = $"Listenarr/{version} (+https://github.com/Listenarrs/listenarr)";
-            requestMessage.Headers.UserAgent.ParseAdd(userAgent);
-
             var token = request?.IndexerToken ?? CancellationToken.None;
-            using var response = await _httpClient.SendAsync(requestMessage, token);
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("Indexer {Name} returned status {Status}", indexer.Name, response.StatusCode);
-                throw new HttpRequestException(
-                    $"Indexer returned HTTP {(int)response.StatusCode}.",
-                    null,
-                    response.StatusCode);
-            }
-
-            var xmlContent = await response.Content.ReadAsStringAsync(token);
+            var xmlContent = await _requests.FetchAsync(url, () => FetchAsync(url, indexer, token), token);
 
             // Parse Torznab/Newznab XML response
             var results = await ParseTorznabResponseAsync(xmlContent, indexer, token);
@@ -85,6 +72,27 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                 ex.GetType().Name);
             throw;
         }
+    }
+
+    private async Task<string> FetchAsync(string url, Indexer indexer, CancellationToken token)
+    {
+        // Make HTTP request with User-Agent header
+        using var requestMessage = new HttpRequestMessage(HttpMethod.Get, url);
+        var version = typeof(TorznabNewznabSearchProvider).Assembly.GetName().Version?.ToString() ?? "0.0.0";
+        var userAgent = $"Listenarr/{version} (+https://github.com/Listenarrs/listenarr)";
+        requestMessage.Headers.UserAgent.ParseAdd(userAgent);
+
+        using var response = await _httpClient.SendAsync(requestMessage, token);
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogWarning("Indexer {Name} returned status {Status}", indexer.Name, response.StatusCode);
+            throw new HttpRequestException(
+                $"Indexer returned HTTP {(int)response.StatusCode}.",
+                null,
+                response.StatusCode);
+        }
+
+        return await response.Content.ReadAsStringAsync(token);
     }
 
     private string BuildTorznabUrl(Indexer indexer, string query, string? category)

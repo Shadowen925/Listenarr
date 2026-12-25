@@ -66,6 +66,20 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
         }
 
         [Fact]
+        public void NearCompletion_RespectsSmallAdvancesAndWaitsTwoStallWindows()
+        {
+            var download = Active(total: 1000, downloaded: 951);
+            var policy = Policy with { MinimumProgressBytes = 100 };
+            StallVerdict Poll(int minute) => StallTracker.EvaluateObserved(download, TorrentClient(), policy, T0.AddMinutes(minute));
+            Assert.Equal(StallVerdict.None, Poll(0));
+            Assert.Equal(StallVerdict.None, Poll(61));
+            download.DownloadedSize++;
+            Assert.Equal(StallVerdict.None, Poll(119));
+            Assert.Equal(StallVerdict.None, Poll(121));
+            Assert.Equal(StallVerdict.Stalled, Poll(240));
+        }
+
+        [Fact]
         public void ProgressResetsTheStallClock_AndClearsState()
         {
             var d = Active();
@@ -526,6 +540,32 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
         }
 
         [Fact]
+        public async Task AutoReplace_ExplainsRejectedAlternativesAndChecksMetadataOnlyOnce()
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook
+            {
+                Id = 7,
+                Title = "Book",
+                Asin = "B123456789",
+                QualityProfile = new QualityProfile()
+            });
+            f.SetupResults(Release("2", "Book Dead", 0), Release("3", "Book Unavailable", 4), Release("4", "Wrong", 6));
+            f.Preparer.Setup(p => p.PrepareAsync(It.IsAny<TrustedDownloadCandidate>(), null, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new DownloadClientSubmissionException("private feed URL"));
+
+            var outcome = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy);
+
+            Assert.Contains("1 without seeders", outcome.Message);
+            Assert.Contains("1 with unavailable metadata", outcome.Message);
+            Assert.Contains("1 book, author or edition mismatch", outcome.Message);
+            Assert.DoesNotContain("private", outcome.Message);
+            Assert.Single(f.Preparer.Invocations);
+            Assert.Equal(0, StallTracker.GetReplacementAttempts(f.Old));
+        }
+
+        [Fact]
         public async Task AutoReplace_SearchTimeoutBacksOffWithoutSpendingAttempts()
         {
             var f = new ReplacementFixture();
@@ -676,18 +716,37 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             f.Removal.VerifyGatewayCalls(Times.Once(), false);
         }
 
-        [Fact]
-        public async Task AutoReplace_StopsAtAttemptLimit()
+        [Theory]
+        [InlineData(2, true)]
+        [InlineData(3, false)]
+        [InlineData(4, false)]
+        public async Task AutoReplace_EnforcesLimitBeforeSearchingOrTouchingClient(int attempts, bool allowed)
         {
             var f = new ReplacementFixture();
             f.MarkStalled();
-            f.Old.Metadata[StallMetadataKeys.ReplacementAttempts] = "3";
-            f.SetupResults(Release("3", "Book Good Release", 5));
+            f.Old.Metadata[StallMetadataKeys.ReplacementAttempts] = attempts.ToString();
+            var release = Release("3", "Book Good Release", 5);
+            f.SetupResults(release);
+            var calls = 0;
+            using var pending = new StalledReleaseSearch("d1", (_, _) =>
+            {
+                calls++;
+                return Task.FromResult(new List<IndexerSearchResult> { SearchResultConverters.ToIndexerSearchResult(release) });
+            }, TimeProvider.System);
 
-            var outcome = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy);
+            var outcome = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(),
+                Policy with { MaxReplacementAttempts = 3 }, pendingSearch: pending);
 
-            Assert.Equal(ReplacementOutcomeKind.NotAllowed, outcome.Kind);
-            f.VerifySubmissions(Times.Never());
+            Assert.Equal(allowed ? ReplacementOutcomeKind.Replaced : ReplacementOutcomeKind.NotAllowed, outcome.Kind);
+            Assert.Equal(allowed ? 1 : 0, calls);
+            Assert.Equal(allowed ? 3 : attempts, StallTracker.GetReplacementAttempts(f.Old));
+            f.Removal.Repo.Verify(repo => repo.UpdateMetadataAsync("new-1", StallMetadataKeys.ReplacementAttempts, "3"),
+                allowed ? Times.Once() : Times.Never());
+            f.VerifySubmissions(allowed ? Times.Once() : Times.Never());
+            if (!allowed)
+            {
+                f.Removal.VerifyGatewayCalls(Times.Never());
+            }
         }
 
         [Fact]

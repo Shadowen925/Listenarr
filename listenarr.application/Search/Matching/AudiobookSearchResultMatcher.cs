@@ -122,7 +122,7 @@ namespace Listenarr.Application.Search.Matching
             }
 
             var accepted = seriesPositionMatches || asinMatches
-                || (titleMatches && (authorMatches || !NeedsAuthorConfirmation(audiobook)));
+                || (titleMatches && (authorMatches || !NeedsAuthorConfirmation(audiobook, result)));
             if (!accepted)
             {
                 conflicts.Add("InsufficientIdentityEvidence");

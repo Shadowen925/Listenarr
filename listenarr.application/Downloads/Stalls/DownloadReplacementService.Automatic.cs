@@ -19,6 +19,7 @@ namespace Listenarr.Application.Downloads.Stalls
             if ((pendingSearch != null && (pendingSearch.DownloadId != downloadId || pendingSearch.Expired))
                 || download == null || download.AudiobookId is not int audiobookId
                 || !string.Equals(download.DownloadClientId, client.Id, StringComparison.OrdinalIgnoreCase)
+                || (download.TotalSize > 0 && download.DownloadedSize >= download.TotalSize)
                 || download.Metadata.ContainsKey(StallMetadataKeys.MissingSince)
                 || download.GetMetadataString(StallMetadataKeys.ReplacementState) is "Removing" or "RemovalUncertain" or "Removed"
                 || (policy.IgnoreManuallyPaused && download.Status == DownloadStatus.Paused)
@@ -64,6 +65,7 @@ namespace Listenarr.Application.Downloads.Stalls
                     return await DeferAsync(download, policy, "The audiobook has no quality profile, so alternatives cannot be searched.");
                 }
 
+                var summary = pendingSearch?.Summary ?? new ReplacementSearchSummary();
                 TrustedDownloadCandidate? candidate;
                 try
                 {
@@ -84,17 +86,46 @@ namespace Listenarr.Application.Downloads.Stalls
                         }
                         var results = await lookup;
                         budget.Token.ThrowIfCancellationRequested();
-                        var eligible = results.Select(SearchResultConverters.ToSearchResult).Where(result =>
-                            result.Seeders != 0
-                            && TrustedDownloadCandidateFactory.ResolveProtocol(result) == DownloadProtocol.Torrent
-                            && !excluded.Matches(result)
-                            && AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result)).ToList();
+                        var eligible = new List<SearchResult>();
+                        foreach (var result in results.Select(SearchResultConverters.ToSearchResult))
+                        {
+                            if (!summary.FirstOccurrence(result))
+                            {
+                                continue;
+                            }
+
+                            if (excluded.Matches(result))
+                            {
+                                summary.Reject("already tracked or blocked");
+                            }
+                            else if (result.Seeders == 0)
+                            {
+                                summary.Reject("without seeders");
+                            }
+                            else if (TrustedDownloadCandidateFactory.ResolveProtocol(result) != DownloadProtocol.Torrent)
+                            {
+                                summary.Reject("incompatible with torrent client");
+                            }
+                            else if (!AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted)
+                            {
+                                summary.Reject("book, author or edition mismatch");
+                            }
+                            else
+                            {
+                                eligible.Add(result);
+                            }
+                        }
+
                         if (eligible.Count == 0)
                         {
                             return null;
                         }
 
                         var scored = await qualityProfileService.ScoreSearchResults(eligible, audiobook.QualityProfile);
+                        foreach (var rejected in scored.Where(score => score.IsRejected))
+                        {
+                            summary.Reject("rejected by quality profile");
+                        }
                         foreach (var score in AudiobookSearchResultMatcher.RankEligible(audiobook, scored))
                         {
                             budget.Token.ThrowIfCancellationRequested();
@@ -108,9 +139,11 @@ namespace Listenarr.Application.Downloads.Stalls
                                     budget.Token.ThrowIfCancellationRequested();
                                     return choice with { PreparedReplacement = torrent };
                                 }
+                                summary.Reject("invalid or already tracked torrent");
                             }
-                            catch (DownloadClientSubmissionException)
+                            catch (DownloadClientSubmissionException ex) when (ex.FailureKind == DownloadSubmissionFailureKind.ReleaseSpecific)
                             {
+                                summary.Reject("with unavailable metadata");
                                 logger.LogInformation("Skipping unavailable replacement metadata for download {DownloadId}", downloadId);
                             }
                         }
@@ -143,12 +176,18 @@ namespace Listenarr.Application.Downloads.Stalls
                 catch (Exception ex) when (!ct.IsCancellationRequested && ex is not (OutOfMemoryException or StackOverflowException))
                 {
                     logger.LogWarning("Alternative search failed for download {DownloadId} ({ErrorType})", downloadId, ex.GetType().Name);
-                    return await DeferAsync(download, policy, "Alternative search failed. The original download is still tracked.");
+                    var reason = ex switch
+                    {
+                        OperationCanceledException or TimeoutException => "Alternative search timed out.",
+                        InvalidOperationException => "Alternative search unavailable. Check Settings > Indexers.",
+                        _ => "Alternative search failed."
+                    };
+                    return await DeferAsync(download, policy, reason + " The original download is still tracked.");
                 }
 
                 if (candidate == null)
                 {
-                    return await DeferAsync(download, policy, "No eligible alternative release was found.");
+                    return await DeferAsync(download, policy, summary.Describe());
                 }
 
                 // Searches can take minutes. A stale poll must never authorize removal.
