@@ -38,7 +38,7 @@ public partial class AutomaticSearchProcessor
                     var response = await automaticSearch.SearchAutomaticQueryAsync(query, unavailable);
                     foreach (var outcome in response.IndexerOutcomes)
                     {
-                        if (outcome.FailureReason is "IndexerTimeout" or "UnsupportedIndexerImplementation")
+                        if (outcome.FailureReason is "IndexerTimeout" or "UnsupportedIndexerImplementation" or "IndexerCoolingDown")
                         {
                             unavailable.Add(outcome.IndexerId);
                         }

@@ -77,7 +77,8 @@ namespace Listenarr.Infrastructure.Search.Providers.MyAnonamouse
                     searchUri,
                     httpClientToUse,
                     _logger,
-                    allowPrivateTargets: true);
+                    allowPrivateTargets: true,
+                    cancellationToken: request?.IndexerToken ?? CancellationToken.None);
                 using var response = searchResponse;
                 if (!response.IsSuccessStatusCode)
                 {
@@ -122,7 +123,7 @@ namespace Listenarr.Infrastructure.Search.Providers.MyAnonamouse
                     if (shouldEnrich)
                     {
                         var enrichTop = mamRequestOptions!.EnrichTopResults ?? 3;
-                        await EnrichMyAnonamouseResultsAsync(indexer, results, enrichTop, mamId, httpClientToUse);
+                        await EnrichMyAnonamouseResultsAsync(indexer, results, enrichTop, mamId, httpClientToUse, request?.IndexerToken ?? CancellationToken.None);
                     }
                 }
                 catch (Exception exEnrich) when (exEnrich is not OperationCanceledException && exEnrich is not OutOfMemoryException && exEnrich is not StackOverflowException)
@@ -143,7 +144,7 @@ namespace Listenarr.Infrastructure.Search.Providers.MyAnonamouse
             }
         }
 
-        private async Task EnrichMyAnonamouseResultsAsync(Indexer indexer, List<IndexerSearchResult> results, int topN, string? mamId, HttpClient httpClient)
+        private async Task EnrichMyAnonamouseResultsAsync(Indexer indexer, List<IndexerSearchResult> results, int topN, string? mamId, HttpClient httpClient, CancellationToken token)
         {
             if (results == null || results.Count == 0) return;
             if (topN <= 0) return;
@@ -173,7 +174,7 @@ namespace Listenarr.Infrastructure.Search.Providers.MyAnonamouse
                     req.Headers.Accept.ParseAdd("application/json");
                     if (!string.IsNullOrEmpty(mamId)) req.Headers.Add("Cookie", $"mam_id={mamId}");
 
-                    using var resp = await httpClient.SendAsync(req);
+                    using var resp = await httpClient.SendAsync(req, token);
                     if (!resp.IsSuccessStatusCode) return;
                     var json = await resp.Content.ReadAsStringAsync();
 

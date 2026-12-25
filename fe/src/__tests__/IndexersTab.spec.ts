@@ -31,6 +31,41 @@ describe('IndexersTab', () => {
     }))
   })
 
+  it('distinguishes a valid empty result from a paused indexer', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    vi.doMock('@/services/api', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@/services/api')>()),
+      getIndexers: vi.fn().mockResolvedValue(
+        [1, 2].map((id) => ({
+          id,
+          name: `Indexer ${id}`,
+          type: 'Torrent',
+          implementation: 'Torznab',
+          isEnabled: true,
+        })),
+      ),
+      getIndexerHealth: vi.fn().mockResolvedValue([
+        { indexerId: 1, consecutiveFailures: 0, lastResultCount: 0, lastDurationMs: 150 },
+        {
+          indexerId: 2,
+          consecutiveFailures: 2,
+          lastFailure: 'IndexerTimeout',
+          lastDurationMs: 55000,
+          lastFailureAt: '2026-01-01T00:00:00Z',
+          retryAt: '2099-01-01T00:00:00Z',
+        },
+      ]),
+    }))
+    const component = (await import('@/views/settings/IndexersTab.vue')).default
+    const wrapper = mount(component, { global: { plugins: [pinia] } })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(wrapper.text()).toContain('Healthy, 0 results in 150 ms')
+    expect(wrapper.text()).toContain('Paused until')
+    expect(wrapper.text()).toContain('Request timed out')
+    wrapper.unmount()
+  })
+
   it('shows loading state while fetching indexers', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)

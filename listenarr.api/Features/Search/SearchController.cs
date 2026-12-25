@@ -319,6 +319,10 @@ namespace Listenarr.Api.Features.Search
                 _logger.LogInformation("IndexersSearch returning {Count} results for query: {Query}", results.Count, LogRedaction.SanitizeText(query));
                 return Ok(results);
             }
+            catch (IndexerUnavailableException ex)
+            {
+                return StatusCode(503, new { message = ex.Message });
+            }
             catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
             {
                 _logger.LogError(ex, "Error searching indexers for query: {Query}", LogRedaction.SanitizeText(query));
@@ -467,6 +471,10 @@ namespace Listenarr.Api.Features.Search
                 }).ToList();
                 _logger.LogInformation("SearchByApi returning {Count} results for apiId: {ApiId}", results.Count, apiId);
                 return Ok(results);
+            }
+            catch (IndexerUnavailableException ex)
+            {
+                return StatusCode(503, new { message = ex.Message });
             }
             catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
             {

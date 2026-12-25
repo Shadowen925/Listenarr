@@ -35,6 +35,7 @@ import type {
   AudiobookUpdateRequest,
   History,
   Indexer,
+  IndexerHealthSnapshot,
   QueueItem,
   DownloadActionResult,
   DownloadRemovalMode,
@@ -2128,6 +2129,10 @@ class ApiService {
   }
 
   // Indexers API
+  async getIndexerHealth(): Promise<IndexerHealthSnapshot[]> {
+    return this.request<IndexerHealthSnapshot[]>('/indexers/health')
+  }
+
   async getIndexers(): Promise<Indexer[]> {
     return this.request<Indexer[]>('/indexers')
   }
@@ -2578,6 +2583,7 @@ export const apiService = new ApiService()
 export const search = apiService.advancedSearch.bind(apiService)
 
 // Export individual indexer functions for convenience
+export const getIndexerHealth = () => apiService.getIndexerHealth()
 export const getIndexers = () => apiService.getIndexers()
 export const getIndexerById = (id: number) => apiService.getIndexerById(id)
 export const createIndexer = (indexer: Omit<Indexer, 'id' | 'createdAt' | 'updatedAt'>) =>

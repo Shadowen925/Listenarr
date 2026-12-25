@@ -134,6 +134,26 @@
                 >
               </div>
             </div>
+            <template v-if="indexer.isEnabled">
+              <div class="detail-row">
+                <PhClock />
+                <span class="detail-label">Search health</span>
+                <span
+                  class="detail-value"
+                  :class="{ error: health[indexer.id]?.consecutiveFailures }"
+                >
+                  {{ healthLabel(health[indexer.id]) }}
+                </span>
+              </div>
+              <div class="detail-row" v-if="health[indexer.id]?.lastFailureAt">
+                <PhClock />
+                <span class="detail-label">Last failure</span>
+                <span class="detail-value">
+                  {{ failureLabel(health[indexer.id]?.lastFailure) }} &middot;
+                  {{ formatDate(health[indexer.id]?.lastFailureAt ?? undefined) }}
+                </span>
+              </div>
+            </template>
             <div class="detail-row" v-if="indexer.lastTestedAt">
               <PhClock />
               <span class="detail-label">Last Tested:</span>
@@ -317,9 +337,10 @@ import { useToast } from '@/services/toastService'
 import { errorTracking } from '@/services/errorTracking'
 import { Pill, LoadingState } from '@/components/base'
 import { Modal, ModalHeader, ModalFooter, ModalBody, ModalForm } from '@/components/feedback'
-import type { Indexer } from '@/types'
+import type { Indexer, IndexerHealthSnapshot } from '@/types'
 import {
   getIndexers,
+  getIndexerHealth,
   toggleIndexer as apiToggleIndexer,
   testIndexer as apiTestIndexer,
   deleteIndexer,
@@ -373,10 +394,52 @@ const formatDate = (dateString: string | undefined): string => {
   return date.toLocaleString()
 }
 
+const health = ref<Record<number, IndexerHealthSnapshot>>({})
+const healthUnavailable = ref(false)
+const failureLabel = (reason?: string | null) => {
+  const labels: Record<string, string> = {
+    IndexerTimeout: 'Request timed out',
+    HttpRequestException: 'Connection failed',
+    InvalidIndexerResponse: 'Invalid feed or indexer error',
+    UnsupportedIndexerImplementation: 'Unsupported indexer type',
+  }
+  return reason ? (labels[reason] ?? reason) : 'Unknown error'
+}
+
+const healthLabel = (entry?: IndexerHealthSnapshot) => {
+  if (healthUnavailable.value) return 'Health unavailable'
+  if (!entry) return 'No searches since restart or reset'
+  const duration =
+    entry.lastDurationMs < 1000
+      ? `${entry.lastDurationMs} ms`
+      : `${(entry.lastDurationMs / 1000).toFixed(1)} s`
+  if (entry.retryAt) {
+    const status =
+      Date.parse(entry.retryAt) > Date.now()
+        ? `Paused until ${formatDate(entry.retryAt)}`
+        : 'Ready to retry on next search'
+    return `${status} (${entry.consecutiveFailures} failures, last took ${duration})`
+  }
+  if (entry.consecutiveFailures) return `Last search failed after ${duration}`
+  return `Healthy, ${entry.lastResultCount ?? 0} results in ${duration}`
+}
+
+const loadHealth = async () => {
+  try {
+    const snapshots = await getIndexerHealth()
+    health.value = Object.fromEntries(snapshots.map((entry) => [entry.indexerId, entry]))
+    healthUnavailable.value = false
+  } catch {
+    health.value = {}
+    healthUnavailable.value = true
+  }
+}
+
 const loadIndexers = async () => {
   loading.value = true
   try {
     indexers.value = await getIndexers()
+    if (indexers.value.length) void loadHealth()
   } catch (error) {
     errorTracking.captureException(error as Error, {
       component: 'IndexersTab',
@@ -448,6 +511,7 @@ const testIndexerFunc = async (id: number) => {
     await nextTick()
   } finally {
     testingIndexer.value = null
+    void loadHealth()
   }
 }
 
@@ -573,6 +637,10 @@ function isNew(id: number) {
 }
 
 onMounted(() => {
+  const refresh = window.setInterval(() => {
+    if (!document.hidden && indexers.value.length) void loadHealth()
+  }, 30000)
+  onUnmounted(() => window.clearInterval(refresh))
   loadIndexers()
   void loadProwlarrImportSettings()
   // Subscribe to IndexersUpdated messages so external changes (eg. Prowlarr sync) refresh the list

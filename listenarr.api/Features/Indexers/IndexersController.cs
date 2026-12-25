@@ -28,6 +28,7 @@ namespace Listenarr.Api.Features.Indexers
     [Tags("Indexers")]
     public class IndexersController : ControllerBase
     {
+        private readonly IndexerSearchHealth _health;
         private readonly IIndexerRepository _indexerRepository;
         private readonly ILogger<IndexersController> _logger;
         private readonly IConfigurationService _configurationService;
@@ -43,8 +44,10 @@ namespace Listenarr.Api.Features.Indexers
             IConfigurationService configurationService,
             IndexerTestWorkflow? indexerTestWorkflow = null,
             ProwlarrIndexerImportWorkflow? prowlarrImportWorkflow = null,
-            IndexerDebugSearchWorkflow? debugSearchWorkflow = null)
+            IndexerDebugSearchWorkflow? debugSearchWorkflow = null,
+            IndexerSearchHealth? health = null)
         {
+            _health = health ?? new IndexerSearchHealth(TimeProvider.System);
             _indexerRepository = indexerRepository;
             _logger = logger;
             _configurationService = configurationService;
@@ -62,6 +65,9 @@ namespace Listenarr.Api.Features.Indexers
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<IndexerDebugSearchWorkflow>.Instance);
             _responseRedactor = new IndexerResponseRedactor();
         }
+
+        [HttpGet("health")]
+        public ActionResult<IndexerHealthSnapshot[]> GetHealth() => Ok(_health.Snapshot());
 
         private bool ShouldRedactIndexerSecretsForCaller()
             => _responseRedactor.ShouldRedact(HttpContext);
@@ -298,6 +304,7 @@ namespace Listenarr.Api.Features.Indexers
             existing.UpdatedAt = DateTime.UtcNow;
 
             await _indexerRepository.UpdateAsync(existing);
+            _health.Reset(id);
 
             _logger.LogInformation("Updated indexer '{Name}' (ID: {Id})", existing.Name, existing.Id);
 
@@ -318,6 +325,7 @@ namespace Listenarr.Api.Features.Indexers
             }
 
             await _indexerRepository.DeleteAsync(id);
+            _health.Reset(id);
 
             _logger.LogInformation("Deleted indexer '{Name}' (ID: {Id})", indexer.Name, indexer.Id);
 
@@ -337,7 +345,13 @@ namespace Listenarr.Api.Features.Indexers
                 return NotFound(new { message = "Indexer not found" });
             }
 
-            return await ExecuteIndexerTestAsync(indexer, persist: true);
+            var result = await ExecuteIndexerTestAsync(indexer, persist: true);
+            if (result is OkObjectResult)
+            {
+                _health.Reset(id);
+            }
+
+            return result;
         }
 
         /// <summary>

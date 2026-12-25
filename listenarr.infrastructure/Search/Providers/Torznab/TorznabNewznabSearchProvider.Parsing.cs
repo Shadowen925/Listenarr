@@ -10,16 +10,12 @@ namespace Listenarr.Infrastructure.Search.Providers.Torznab;
 
 public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
 {
-    private async Task<List<IndexerSearchResult>> ParseTorznabResponseAsync(string xmlContent, Indexer indexer)
+    private async Task<List<IndexerSearchResult>> ParseTorznabResponseAsync(string xmlContent, Indexer indexer, CancellationToken token)
     {
         var results = new List<IndexerSearchResult>();
 
         try
         {
-            // Log first 500 chars of XML for debugging
-            var preview = xmlContent.Length > 500 ? xmlContent.Substring(0, 500) + "..." : xmlContent;
-            _logger.LogDebug("Parsing XML from {IndexerName}: {Preview}", indexer.Name, preview);
-
             // Parse XML with settings that are more lenient
             var settings = new System.Xml.XmlReaderSettings
             {
@@ -35,11 +31,15 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                 doc = System.Xml.Linq.XDocument.Load(reader);
             }
 
+            if (doc.Root?.Name.LocalName == "error" || doc.Root?.Element("error") != null)
+            {
+                throw new InvalidDataException("Indexer returned a Torznab error.");
+            }
+
             var channel = doc.Root?.Element("channel");
             if (channel == null)
             {
-                _logger.LogWarning("Invalid Torznab response: no channel element");
-                return results;
+                throw new InvalidDataException("Indexer did not return an RSS channel.");
             }
 
             var items = channel.Elements("item");
@@ -233,10 +233,10 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                                     {
                                         var commentsPageUrl = new Uri(commentsUri.GetLeftPart(UriPartial.Path));
                                         _logger.LogDebug("Fetching comments page to extract grabs for {Title}: {Url}", result.Title, commentsPageUrl);
-                                        using var resp = await _httpClient.GetAsync(commentsPageUrl);
+                                        using var resp = await _httpClient.GetAsync(commentsPageUrl, token);
                                         if (resp.IsSuccessStatusCode)
                                         {
-                                            var html = await resp.Content.ReadAsStringAsync();
+                                            var html = await resp.Content.ReadAsStringAsync(token);
                                             var htmlDoc = new HtmlDocument();
                                             htmlDoc.LoadHtml(html);
 
@@ -430,27 +430,9 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                 }
             }
         }
-        catch (System.Xml.XmlException xmlEx)
+        catch (System.Xml.XmlException)
         {
-            _logger.LogError(xmlEx, "XML parsing error from {IndexerName} at Line {Line}, Position {Position}: {Message}",
-                indexer.Name, xmlEx.LineNumber, xmlEx.LinePosition, xmlEx.Message);
-
-            // Log the problematic XML content around the error
-            if (!string.IsNullOrEmpty(xmlContent))
-            {
-                var lines = xmlContent.Split('\n');
-                if (xmlEx.LineNumber > 0 && xmlEx.LineNumber <= lines.Length)
-                {
-                    var startLine = Math.Max(0, xmlEx.LineNumber - 3);
-                    var endLine = Math.Min(lines.Length - 1, xmlEx.LineNumber + 2);
-                    var context = string.Join("\n", lines[startLine..(endLine + 1)]);
-                    _logger.LogError("XML context around error:\n{Context}", context);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
-        {
-            _logger.LogError(ex, "Error parsing Torznab XML response from {IndexerName}", indexer.Name);
+            throw new InvalidDataException("Indexer returned malformed XML.");
         }
 
         return results;

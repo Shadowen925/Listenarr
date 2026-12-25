@@ -120,7 +120,7 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
                 HttpResponseMessage response;
                 try
                 {
-                    response = await _httpClient.GetAsync(searchUrl);
+                    response = await _httpClient.GetAsync(searchUrl, request?.IndexerToken ?? CancellationToken.None);
                 }
                 catch (OperationCanceledException)
                 {
@@ -154,7 +154,8 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
                         indexer,
                         applicationSettings.ExtractArchives,
                         processedIdentifiers,
-                        MaxItemsToProcess - processedIdentifiers.Count);
+                        MaxItemsToProcess - processedIdentifiers.Count,
+                        request?.IndexerToken ?? CancellationToken.None);
                     searchResults.AddRange(queryResults);
                 }
             }
@@ -183,7 +184,8 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
         Indexer indexer,
         bool allowArchives,
         ISet<string> processedIdentifiers,
-        int remainingItemsToProcess)
+        int remainingItemsToProcess,
+        CancellationToken token)
     {
         var results = new List<IndexerSearchResult>();
 
@@ -245,7 +247,7 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
 
                     // Fetch detailed metadata to get file information
                     var metadataUrl = $"https://archive.org/metadata/{identifier}";
-                    using var metadataResponse = await _httpClient.GetAsync(metadataUrl);
+                    using var metadataResponse = await _httpClient.GetAsync(metadataUrl, token);
 
                     if (!metadataResponse.IsSuccessStatusCode)
                     {

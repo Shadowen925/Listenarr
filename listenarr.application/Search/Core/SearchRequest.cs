@@ -35,6 +35,16 @@ namespace Listenarr.Application.Search.Core
         [System.Text.Json.Serialization.JsonIgnore]
         public CancellationToken? StallRecoveryToken { get; init; }
 
+        [System.Text.Json.Serialization.JsonIgnore]
+        public CancellationToken IndexerToken { get; private set; }
+
+        internal SearchRequest ForIndexer(CancellationToken token)
+        {
+            var copy = (SearchRequest)MemberwiseClone();
+            copy.IndexerToken = token;
+            return copy;
+        }
+
         public SearchMode Mode { get; set; } = SearchMode.Simple;
 
         // Simple free-text query (used by simple mode)

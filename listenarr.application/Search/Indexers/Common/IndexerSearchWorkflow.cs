@@ -22,6 +22,8 @@ namespace Listenarr.Application.Search.Indexers.Common;
 
 public class IndexerSearchWorkflow
 {
+    private readonly IndexerSearchHealth _health;
+    internal TimeSpan IndexerTimeout { get; init; } = TimeSpan.FromSeconds(55);
     private readonly HttpClient _httpClient;
     private readonly IConfigurationService _configurationService;
     private readonly IIndexerRepository _indexerRepository;
@@ -37,8 +39,10 @@ public class IndexerSearchWorkflow
         IEnumerable<IIndexerSearchProvider> searchProviders,
         IndexerAdditionalSettingsParser additionalSettingsParser,
         ILogger<IndexerSearchWorkflow> logger,
-        IHtmlTextExtractor? htmlTextExtractor = null)
+        IHtmlTextExtractor? htmlTextExtractor = null,
+        IndexerSearchHealth? health = null)
     {
+        _health = health ?? new IndexerSearchHealth(TimeProvider.System);
         _httpClient = httpClient;
         _configurationService = configurationService;
         _indexerRepository = indexerRepository;
@@ -57,12 +61,15 @@ public class IndexerSearchWorkflow
         SearchRequest? request = null)
     {
         var batch = await SearchIndexersWithDiagnosticsAsync(query, category, isAutomaticSearch, request);
-        if (isAutomaticSearch
-            && batch.IndexerOutcomes.Count > 0
+        if (batch.IndexerOutcomes.Count > 0
             && batch.IndexerOutcomes.All(outcome => outcome.Status == "Failed"))
         {
-            throw new InvalidOperationException(
-                $"All {batch.IndexerOutcomes.Count} enabled indexer(s) failed while searching.");
+            if (isAutomaticSearch)
+            {
+                throw new InvalidOperationException($"All {batch.IndexerOutcomes.Count} enabled indexer(s) failed while searching.");
+            }
+
+            throw new IndexerUnavailableException();
         }
 
         return OrderResults(batch.Results);
@@ -98,51 +105,7 @@ public class IndexerSearchWorkflow
                 []);
         }
 
-        var searchTasks = indexers.Select(async indexer =>
-        {
-            try
-            {
-                _logger.LogInformation("Searching indexer {Name} ({Type}) for query: {Query}", indexer.Name, indexer.Type, query);
-                var perIndexerRequest = ApplyIndexerMamOptions(indexer, request);
-
-                var indexerResults = await SearchIndexerAsync(indexer, query, category, perIndexerRequest);
-                _logger.LogInformation("Found {Count} results from indexer {Name}", indexerResults.Count, indexer.Name);
-                return (
-                    Results: (IReadOnlyList<IndexerSearchResult>)indexerResults,
-                    Outcome: new AutomaticIndexerQueryOutcome(
-                        IndexerQuerySanitizer.Sanitize(query),
-                        indexer.Name ?? indexer.Implementation ?? "Indexer",
-                        "Succeeded",
-                        indexerResults.Count,
-                        null,
-                        indexer.Id));
-            }
-            // HttpClient wraps its own timeout in a cancellation. Keep sibling results,
-            // but let ordinary cancellation propagate.
-            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException or StackOverflowException)
-                || ex is OperationCanceledException { InnerException: TimeoutException })
-            {
-                _logger.LogError(
-                    "Error searching indexer {Name} for query {Query} ({FailureType})",
-                    indexer.Name,
-                    LogRedaction.SanitizeText(query),
-                    ex.GetType().Name);
-                return (
-                    Results: (IReadOnlyList<IndexerSearchResult>)Array.Empty<IndexerSearchResult>(),
-                    Outcome: new AutomaticIndexerQueryOutcome(
-                        IndexerQuerySanitizer.Sanitize(query),
-                        indexer.Name ?? indexer.Implementation ?? "Indexer",
-                        "Failed",
-                        0,
-                        ex switch
-                        {
-                            UnsupportedIndexerProviderException => "UnsupportedIndexerImplementation",
-                            OperationCanceledException or TimeoutException => "IndexerTimeout",
-                            _ => ex.GetType().Name
-                        },
-                        indexer.Id));
-            }
-        }).ToList();
+        var searchTasks = indexers.Select(indexer => SearchOneAsync(indexer, query, category, request)).ToList();
 
         var indexerResults = await Task.WhenAll(searchTasks);
         var results = indexerResults.SelectMany(result => result.Results).ToArray();
@@ -153,40 +116,73 @@ public class IndexerSearchWorkflow
             indexerResults.Select(result => result.Outcome).ToArray());
     }
 
-    public async Task<List<SearchResult>> SearchByApiAsync(string apiId, string query, string? category = null)
+    private async Task<(IReadOnlyList<IndexerSearchResult> Results, AutomaticIndexerQueryOutcome Outcome)> SearchOneAsync(
+        Indexer indexer, string query, string? category, SearchRequest? request)
     {
+        var parent = request?.StallRecoveryToken ?? CancellationToken.None;
+        parent.ThrowIfCancellationRequested();
+        if (!_health.TryStart(indexer.Id))
+        {
+            return (
+                Results: (IReadOnlyList<IndexerSearchResult>)Array.Empty<IndexerSearchResult>(),
+                Outcome: new AutomaticIndexerQueryOutcome(IndexerQuerySanitizer.Sanitize(query),
+                    indexer.Name ?? "Indexer", "Failed", 0, "IndexerCoolingDown", indexer.Id));
+        }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(parent);
+        deadline.CancelAfter(request?.StallRecoveryToken == null ? IndexerTimeout : TimeSpan.FromSeconds(24));
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            var indexer = await GetIndexerByApiIdAsync(apiId);
+            _logger.LogInformation("Searching indexer {Name} ({Type}) for query: {Query}", indexer.Name, indexer.Type, query);
+            var perIndexerRequest = ApplyIndexerMamOptions(indexer, (request ?? new SearchRequest()).ForIndexer(deadline.Token));
 
-            if (indexer == null)
-            {
-                _logger.LogWarning("Indexer not found for apiId: {ApiId}", apiId);
-                return new List<SearchResult>();
-            }
-
-            if (!indexer.IsEnabled)
-            {
-                _logger.LogWarning("Indexer {IndexerName} (apiId: {ApiId}) is not enabled", indexer.Name, apiId);
-                return new List<SearchResult>();
-            }
-
-            var req = new SearchRequest();
-            var mamOpts = _additionalSettingsParser.ParseMamOptions(indexer.AdditionalSettings);
-            if (mamOpts != null) req.MyAnonamouse = mamOpts;
-
-            var idxResults = await SearchIndexerAsync(indexer, query, category, req);
-            return idxResults.Select(SearchResultConverters.ToSearchResult).ToList();
+            var indexerResults = await SearchIndexerAsync(indexer, query, category, perIndexerRequest);
+            deadline.Token.ThrowIfCancellationRequested();
+            _health.Record(indexer.Id, timer.ElapsedMilliseconds, indexerResults.Count, null);
+            _logger.LogInformation("Found {Count} results from indexer {Name}", indexerResults.Count, indexer.Name);
+            return (
+                Results: (IReadOnlyList<IndexerSearchResult>)indexerResults,
+                Outcome: new AutomaticIndexerQueryOutcome(
+                    IndexerQuerySanitizer.Sanitize(query),
+                    indexer.Name ?? indexer.Implementation ?? "Indexer",
+                    "Succeeded",
+                    indexerResults.Count,
+                    null,
+                    indexer.Id));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
+        catch (OperationCanceledException ex) when (parent.IsCancellationRequested
+            || (!deadline.IsCancellationRequested && ex.InnerException is not TimeoutException))
         {
-            _logger.LogError(
-                "Error searching indexer {ApiId} for query {Query} ({FailureType})",
-                apiId,
-                LogRedaction.SanitizeText(query),
-                ex.GetType().Name);
-            return new List<SearchResult>();
+            _health.Cancel(indexer.Id);
+            throw;
         }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException))
+        {
+            var reason = ex switch
+            {
+                UnsupportedIndexerProviderException => "UnsupportedIndexerImplementation",
+                OperationCanceledException or TimeoutException => "IndexerTimeout",
+                HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}",
+                InvalidDataException or System.Xml.XmlException => "InvalidIndexerResponse",
+                _ => ex.GetType().Name
+            };
+            _health.Record(indexer.Id, timer.ElapsedMilliseconds, null, reason);
+            _logger.LogWarning("Indexer {Name} failed after {Duration} ms ({FailureType})",
+                indexer.Name, timer.ElapsedMilliseconds, reason);
+            return (
+                Results: (IReadOnlyList<IndexerSearchResult>)Array.Empty<IndexerSearchResult>(),
+                Outcome: new AutomaticIndexerQueryOutcome(
+                    IndexerQuerySanitizer.Sanitize(query),
+                    indexer.Name ?? indexer.Implementation ?? "Indexer",
+                    "Failed", 0, reason, indexer.Id));
+        }
+    }
+
+    public async Task<List<SearchResult>> SearchByApiAsync(string apiId, string query, string? category = null)
+    {
+        var results = await SearchIndexerResultsAsync(apiId, query, category);
+        return results.Select(SearchResultConverters.ToSearchResult).ToList();
     }
 
     public async Task<List<IndexerSearchResult>> SearchIndexerResultsAsync(
@@ -195,28 +191,19 @@ public class IndexerSearchWorkflow
         string? category = null,
         SearchRequest? request = null)
     {
-        try
+        var indexer = await GetIndexerByApiIdAsync(apiId);
+        if (indexer == null || !indexer.IsEnabled)
         {
-            var indexer = await GetIndexerByApiIdAsync(apiId);
-
-            if (indexer == null || !indexer.IsEnabled)
-            {
-                _logger.LogWarning("Indexer not found or disabled for apiId: {ApiId}", apiId);
-                return new List<IndexerSearchResult>();
-            }
-
-            request = ApplyIndexerMamOptions(indexer, request);
-            return await SearchIndexerAsync(indexer, query, category, request);
+            return [];
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
+
+        var response = await SearchOneAsync(indexer, query, category, request);
+        if (response.Outcome.Status == "Failed")
         {
-            _logger.LogError(
-                "Error searching indexer {ApiId} for query {Query} ({FailureType})",
-                apiId,
-                LogRedaction.SanitizeText(query),
-                ex.GetType().Name);
-            return new List<IndexerSearchResult>();
+            throw new IndexerUnavailableException();
         }
+
+        return response.Results.ToList();
     }
 
     public async Task<bool> TestApiConnectionAsync(string apiId)

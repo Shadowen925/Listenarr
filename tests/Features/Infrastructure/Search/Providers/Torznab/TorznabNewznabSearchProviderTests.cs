@@ -8,6 +8,23 @@ namespace Listenarr.Tests.Features.Infrastructure.Search.Providers.Torznab;
 [Trait("Category", "Search")]
 public sealed class TorznabNewznabSearchProviderTests : BaseTests
 {
+    [Theory]
+    [InlineData("<error code='100' description='secret'/>")]
+    [InlineData("<html><body>Gateway error</body></html>")]
+    [InlineData("<rss>broken")]
+    public async Task SearchAsync_InvalidFeedIsNotAnEmptyResult(string body)
+    {
+        using var http = new HttpClient(new DelegatingHandlerMock((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) })));
+        var provider = new Listenarr.Infrastructure.Search.Providers.Torznab.TorznabNewznabSearchProvider(
+            http, NullLogger<Listenarr.Infrastructure.Search.Providers.Torznab.TorznabNewznabSearchProvider>.Instance);
+        var indexer = new Indexer { Name = "Test", Implementation = "Torznab", Url = "https://indexer.example/api" };
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => provider.SearchAsync(indexer, "Book"));
+
+        Assert.DoesNotContain("secret", error.Message);
+    }
+
     [Fact]
     public async Task SearchAsync_HttpFailure_ThrowsWithoutExposingApiKey()
     {

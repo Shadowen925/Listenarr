@@ -21,6 +21,7 @@ internal static class SearchRegistrationExtensions
         services.AddScoped<IIndexerSearchProvider, MyAnonamouseSearchProvider>();
         services.AddScoped<IMyAnonamouseConnectionTester, MyAnonamouseConnectionTester>();
         services.AddScoped<IndexerAdditionalSettingsParser>();
+        services.AddSingleton(provider => new IndexerSearchHealth(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<IndexerSearchWorkflow>();
         services.AddScoped<MetadataSourceCatalog>();
         services.AddScoped<SearchFinalDispositionLogger>();

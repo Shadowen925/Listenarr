@@ -58,7 +58,8 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
             var userAgent = $"Listenarr/{version} (+https://github.com/Listenarrs/listenarr)";
             requestMessage.Headers.UserAgent.ParseAdd(userAgent);
 
-            using var response = await _httpClient.SendAsync(requestMessage, request?.StallRecoveryToken ?? CancellationToken.None);
+            var token = request?.IndexerToken ?? CancellationToken.None;
+            using var response = await _httpClient.SendAsync(requestMessage, token);
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("Indexer {Name} returned status {Status}", indexer.Name, response.StatusCode);
@@ -68,10 +69,10 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                     response.StatusCode);
             }
 
-            var xmlContent = await response.Content.ReadAsStringAsync();
+            var xmlContent = await response.Content.ReadAsStringAsync(token);
 
             // Parse Torznab/Newznab XML response
-            var results = await ParseTorznabResponseAsync(xmlContent, indexer);
+            var results = await ParseTorznabResponseAsync(xmlContent, indexer, token);
 
             _logger.LogInformation("Indexer {Name} returned {Count} results", indexer.Name, results.Count);
             return results;

@@ -1157,6 +1157,17 @@ export interface History {
   sourceTitle?: string
 }
 
+export interface IndexerHealthSnapshot {
+  indexerId: number
+  consecutiveFailures: number
+  retryAt?: string | null
+  lastSuccessAt?: string | null
+  lastFailureAt?: string | null
+  lastFailure?: string | null
+  lastDurationMs: number
+  lastResultCount?: number | null
+}
+
 export interface Indexer {
   id: number
   name: string

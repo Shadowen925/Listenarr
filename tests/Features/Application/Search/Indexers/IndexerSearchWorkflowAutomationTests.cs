@@ -100,14 +100,101 @@ public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
             && outcome.FailureReason == (timeout ? "IndexerTimeout" : "HttpRequestException"));
     }
 
+    [Fact]
+    public async Task ManualSearch_UnavailableIsDistinctFromNoResultsAndSharesAutomaticCooldown()
+    {
+        var repository = new Mock<IIndexerRepository>();
+        var indexer = new Indexer { Id = 10, IsEnabled = true, Implementation = "Torznab" };
+        repository.Setup(r => r.GetEnabledAsync(false, It.IsAny<CancellationToken>())).ReturnsAsync([indexer]);
+        repository.Setup(r => r.GetByIdAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(indexer);
+        var provider = new Mock<IIndexerSearchProvider>();
+        provider.SetupGet(p => p.IndexerType).Returns("Torznab");
+        provider.Setup(p => p.SearchAsync(It.IsAny<Indexer>(), It.IsAny<string>(), null, It.IsAny<SearchRequest?>()))
+            .ThrowsAsync(new HttpRequestException("private info"));
+        var health = new IndexerSearchHealth(TimeProvider.System);
+        var workflow = CreateWorkflow(repository.Object, [provider.Object], health);
+
+        await Assert.ThrowsAsync<IndexerUnavailableException>(() => workflow.SearchIndexersAsync("Book"));
+        await Assert.ThrowsAsync<IndexerUnavailableException>(() => workflow.SearchIndexerResultsAsync("10", "Book"));
+        Assert.NotNull(Assert.Single(health.Snapshot()).RetryAt);
+        await Assert.ThrowsAsync<IndexerUnavailableException>(() => workflow.SearchByApiAsync("10", "Book"));
+        provider.Verify(p => p.SearchAsync(It.IsAny<Indexer>(), It.IsAny<string>(), null, It.IsAny<SearchRequest?>()), Times.Exactly(2));
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task Cooldown_SharesFailuresAcrossScopesAndAllowsOnlyOneRecoveryProbe()
+    {
+        var clock = new Clock();
+        var health = new IndexerSearchHealth(clock);
+        var repository = new Mock<IIndexerRepository>();
+        repository.Setup(r => r.GetEnabledAsync(true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new Indexer { Id = 42, Name = "Jackett", Implementation = "Torznab" }]);
+        var provider = new Mock<IIndexerSearchProvider>();
+        provider.SetupGet(p => p.IndexerType).Returns("Torznab");
+        var probe = new TaskCompletionSource<List<IndexerSearchResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.SetupSequence(p => p.SearchAsync(It.IsAny<Indexer>(), It.IsAny<string>(), null, It.IsAny<SearchRequest?>()))
+            .ThrowsAsync(new HttpRequestException("private data"))
+            .ThrowsAsync(new HttpRequestException("private data"))
+            .Returns(probe.Task);
+        Task<IndexerSearchBatch> Search() => CreateWorkflow(repository.Object, [provider.Object], health)
+            .SearchIndexersWithDiagnosticsAsync("Book", isAutomaticSearch: true);
+
+        await Search();
+        await Search();
+        Assert.Equal("IndexerCoolingDown", (await Search()).IndexerOutcomes.Single().FailureReason);
+        var paused = Assert.Single(health.Snapshot());
+        Assert.Equal(clock.Now.AddMinutes(5), paused.RetryAt);
+        Assert.Equal("HttpRequestException", paused.LastFailure);
+        clock.Now = clock.Now.AddMinutes(5);
+        var pending = Search();
+        Assert.Equal("IndexerCoolingDown", (await Search()).IndexerOutcomes.Single().FailureReason);
+        probe.SetResult([]);
+        Assert.Equal("Succeeded", (await pending).IndexerOutcomes.Single().Status);
+        var healthy = Assert.Single(health.Snapshot());
+        Assert.Null(healthy.RetryAt);
+        Assert.Equal(0, healthy.LastResultCount);
+        Assert.Equal(0, healthy.ConsecutiveFailures);
+    }
+
+    [Fact]
+    public async Task Timeout_CancelsSlowProviderAndKeepsSiblingResults()
+    {
+        var repository = new Mock<IIndexerRepository>();
+        repository.Setup(r => r.GetEnabledAsync(true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new Indexer { Id = 1, Implementation = "Torznab" }, new Indexer { Id = 2, Implementation = "Torznab" }]);
+        var provider = new Mock<IIndexerSearchProvider>();
+        provider.SetupGet(p => p.IndexerType).Returns("Torznab");
+        provider.Setup(p => p.SearchAsync(It.IsAny<Indexer>(), It.IsAny<string>(), null, It.IsAny<SearchRequest?>()))
+            .Returns(async (Indexer indexer, string _, string? _, SearchRequest? request) =>
+            {
+                if (indexer.Id == 1)
+                {
+                    await Task.Delay(Timeout.Infinite, request!.IndexerToken);
+                }
+
+                return new List<IndexerSearchResult> { new() { Title = "Available" } };
+            });
+        var workflow = CreateWorkflow(repository.Object, [provider.Object], timeoutMs: 100);
+        var batch = await workflow.SearchIndexersWithDiagnosticsAsync("Book", isAutomaticSearch: true).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Available", Assert.Single(batch.Results).Title);
+        Assert.Contains(batch.IndexerOutcomes, o => o.IndexerId == 1 && o.FailureReason == "IndexerTimeout");
+    }
+
     private static IndexerSearchWorkflow CreateWorkflow(
         IIndexerRepository repository,
-        IEnumerable<IIndexerSearchProvider> providers) =>
+        IEnumerable<IIndexerSearchProvider> providers, IndexerSearchHealth? health = null, int timeoutMs = 55000) =>
         new(
             new HttpClient(),
             Mock.Of<IConfigurationService>(),
             repository,
             providers,
             new IndexerAdditionalSettingsParser(NullLogger<IndexerAdditionalSettingsParser>.Instance),
-            NullLogger<IndexerSearchWorkflow>.Instance);
+            NullLogger<IndexerSearchWorkflow>.Instance, health: health)
+        { IndexerTimeout = TimeSpan.FromMilliseconds(timeoutMs) };
 }
