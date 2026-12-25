@@ -13,6 +13,7 @@ namespace Listenarr.Application.Downloads.Stalls
         SubmissionFailed,
         AlreadyInProgress,
         Skipped,
+        Searching,
     }
 
     public sealed record ReplacementOutcome(

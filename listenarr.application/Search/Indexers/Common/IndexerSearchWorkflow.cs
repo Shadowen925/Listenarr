@@ -130,7 +130,7 @@ public class IndexerSearchWorkflow
         }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(parent);
-        deadline.CancelAfter(request?.StallRecoveryToken == null ? IndexerTimeout : TimeSpan.FromSeconds(24));
+        deadline.CancelAfter(IndexerTimeout);
         var timer = System.Diagnostics.Stopwatch.StartNew();
         try
         {

@@ -154,6 +154,11 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                 .Select(c => c.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            foreach (var id in _stallSearches.Keys.Where(id => !enabledClientIds.Contains(id) || _stallSearches[id].Expired).ToArray())
+            {
+                ClearSearch(id);
+            }
+
             if (enabledClientIds.Count == 0)
             {
                 logger.LogInformation("No enabled download clients configured; skipping client polling");
@@ -298,22 +303,7 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                         }
                     }
 
-                    if (stalledIds.Count > 0 && stalledPolicy.AutoSearchAlternatives)
-                    {
-                        var replacement = scope.ServiceProvider.GetRequiredService<DownloadReplacementService>();
-                        foreach (var stalledId in stalledIds)
-                        {
-                            var outcome = await replacement.TryAutoReplaceAsync(stalledId, client, stalledPolicy, cancellationToken);
-                            if (outcome.Kind is ReplacementOutcomeKind.Skipped or ReplacementOutcomeKind.NotAllowed or ReplacementOutcomeKind.AlreadyInProgress)
-                            {
-                                continue;
-                            }
-
-                            logger.LogInformation("Stalled download {DownloadId} replacement outcome: {Outcome} - {Message}", LogRedaction.SanitizeText(stalledId), outcome.Kind, LogRedaction.SanitizeText(outcome.Message));
-                            // Let the next client poll run before searching another stalled book.
-                            break;
-                        }
-                    }
+                    await PollStalledSearchAsync(client, stalledPolicy, stalledIds, scope.ServiceProvider, cancellationToken);
 
                     if (ShouldRunOrphanCleanup(client))
                     {

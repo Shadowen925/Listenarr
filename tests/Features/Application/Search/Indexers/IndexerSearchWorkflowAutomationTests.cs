@@ -162,12 +162,14 @@ public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
         Assert.Equal(0, healthy.ConsecutiveFailures);
     }
 
-    [Fact]
-    public async Task Timeout_CancelsSlowProviderAndKeepsSiblingResults()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Timeout_CancelsSlowProviderAndKeepsSiblingResults(bool recovering)
     {
         var repository = new Mock<IIndexerRepository>();
         repository.Setup(r => r.GetEnabledAsync(true, It.IsAny<CancellationToken>()))
-            .ReturnsAsync([new Indexer { Id = 1, Implementation = "Torznab" }, new Indexer { Id = 2, Implementation = "Torznab" }]);
+            .ReturnsAsync([new Indexer { Id = 1, Type = "Torrent", Implementation = "Torznab" }, new Indexer { Id = 2, Type = "Torrent", Implementation = "Torznab" }]);
         var provider = new Mock<IIndexerSearchProvider>();
         provider.SetupGet(p => p.IndexerType).Returns("Torznab");
         provider.Setup(p => p.SearchAsync(It.IsAny<Indexer>(), It.IsAny<string>(), null, It.IsAny<SearchRequest?>()))
@@ -181,7 +183,8 @@ public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
                 return new List<IndexerSearchResult> { new() { Title = "Available" } };
             });
         var workflow = CreateWorkflow(repository.Object, [provider.Object], timeoutMs: 100);
-        var batch = await workflow.SearchIndexersWithDiagnosticsAsync("Book", isAutomaticSearch: true).WaitAsync(TimeSpan.FromSeconds(5));
+        var request = recovering ? new SearchRequest { StallRecoveryToken = CancellationToken.None } : null;
+        var batch = await workflow.SearchIndexersWithDiagnosticsAsync("Book", isAutomaticSearch: true, request: request).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal("Available", Assert.Single(batch.Results).Title);
         Assert.Contains(batch.IndexerOutcomes, o => o.IndexerId == 1 && o.FailureReason == "IndexerTimeout");
     }

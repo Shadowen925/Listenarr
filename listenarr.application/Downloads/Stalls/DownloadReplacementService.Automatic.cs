@@ -11,11 +11,13 @@ namespace Listenarr.Application.Downloads.Stalls
             string downloadId,
             DownloadClientConfiguration client,
             StalledDownloadPolicy policy,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            StalledReleaseSearch? pendingSearch = null)
         {
             var now = timeProvider.GetUtcNow().UtcDateTime;
             var download = await downloadRepository.FindAsync(downloadId);
-            if (download == null || download.AudiobookId is not int audiobookId
+            if ((pendingSearch != null && (pendingSearch.DownloadId != downloadId || pendingSearch.Expired))
+                || download == null || download.AudiobookId is not int audiobookId
                 || !string.Equals(download.DownloadClientId, client.Id, StringComparison.OrdinalIgnoreCase)
                 || download.Metadata.ContainsKey(StallMetadataKeys.MissingSince)
                 || download.GetMetadataString(StallMetadataKeys.ReplacementState) is "Removing" or "RemovalUncertain" or "Removed"
@@ -66,13 +68,21 @@ namespace Listenarr.Application.Downloads.Stalls
                 try
                 {
                     using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    budget.CancelAfter(TimeSpan.FromSeconds(25));
+                    budget.CancelAfter(TimeSpan.FromSeconds(pendingSearch == null ? 195 : 25));
+                    var waiting = false;
                     var request = new SearchRequest { StallRecoveryToken = budget.Token };
                     var excluded = await GetExcludedReleasesAsync(audiobookId, download, ct);
                     async Task<TrustedDownloadCandidate?> FindAlternativeAsync(string query)
                     {
                         budget.Token.ThrowIfCancellationRequested();
-                        var results = await searchService.SearchIndexersAsync(query, isAutomaticSearch: true, request: request);
+                        var lookup = pendingSearch?.GetOrStart(query, ct)
+                            ?? searchService.SearchIndexersAsync(query, isAutomaticSearch: true, request: request);
+                        if (pendingSearch != null && !lookup.IsCompleted)
+                        {
+                            waiting = true;
+                            return null;
+                        }
+                        var results = await lookup;
                         budget.Token.ThrowIfCancellationRequested();
                         var eligible = results.Select(SearchResultConverters.ToSearchResult).Where(result =>
                             result.Seeders != 0
@@ -108,12 +118,26 @@ namespace Listenarr.Application.Downloads.Stalls
                         return null;
                     }
 
-                    var query = DownloadSearchQueryBuilder.Build(audiobook);
-                    candidate = await FindAlternativeAsync(query);
-                    if (candidate == null && !string.IsNullOrWhiteSpace(audiobook.Asin)
-                        && !string.Equals(query, audiobook.Asin.Trim(), StringComparison.OrdinalIgnoreCase))
+                    // Broad title fallback still goes through identity, quality and ownership checks.
+                    var queries = new[] { DownloadSearchQueryBuilder.Build(audiobook), AudiobookSearchQueryPlanner.GetCoreTitle(audiobook.Title), audiobook.Asin }
+                        .Where(value => !string.IsNullOrWhiteSpace(value))
+                        .Select(value => value!.Trim())
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    var start = pendingSearch?.CurrentQuery is string currentQuery ? queries.IndexOf(currentQuery) : 0;
+                    if (start < 0)
                     {
-                        candidate = await FindAlternativeAsync(audiobook.Asin.Trim());
+                        return new(ReplacementOutcomeKind.Skipped, "Search metadata changed. Waiting for the next poll.");
+                    }
+
+                    candidate = null;
+                    for (var i = start; i < queries.Count && candidate == null && !waiting; i++)
+                    {
+                        candidate = await FindAlternativeAsync(queries[i]);
+                    }
+                    if (waiting)
+                    {
+                        return new(ReplacementOutcomeKind.Searching, "Searching indexers for an alternative release.");
                     }
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested && ex is not (OutOfMemoryException or StackOverflowException))

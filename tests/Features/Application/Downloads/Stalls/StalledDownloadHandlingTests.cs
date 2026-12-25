@@ -437,6 +437,94 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             f.VerifySubmissions(Times.Never());
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task AutoReplace_SlowSearchReturnsToPollAndRechecksTransfer(bool stillStalled)
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.SetupResults();
+            var calls = 0;
+            var reply = new TaskCompletionSource<List<IndexerSearchResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var pending = new StalledReleaseSearch("d1", (_, _) =>
+            {
+                calls++;
+                return reply.Task;
+            }, TimeProvider.System);
+            Task<ReplacementOutcome> Poll() => f.Service.TryAutoReplaceAsync("d1", TorrentClient(),
+                Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove }, pendingSearch: pending);
+
+            Assert.Equal(ReplacementOutcomeKind.Searching, (await Poll().WaitAsync(TimeSpan.FromSeconds(2))).Kind);
+            Assert.Equal(ReplacementOutcomeKind.Searching, (await Poll()).Kind);
+            Assert.Equal(0, StallTracker.GetReplacementAttempts(f.Old));
+            Assert.Null(f.Old.GetMetadataString(StallMetadataKeys.NextReplacementAt));
+            f.VerifySubmissions(Times.Never());
+
+            reply.SetResult([SearchResultConverters.ToIndexerSearchResult(Release("2", "Book Good Release", 4))]);
+            await pending.GetOrStart("Book", CancellationToken.None);
+            if (!stillStalled)
+            {
+                f.Old.Status = DownloadStatus.Completed;
+            }
+
+            var result = await Poll();
+            Assert.Equal(1, calls);
+            Assert.Equal(stillStalled ? ReplacementOutcomeKind.Replaced : ReplacementOutcomeKind.Skipped, result.Kind);
+            f.VerifySubmissions(stillStalled ? Times.Once() : Times.Never());
+        }
+
+        [Fact]
+        public async Task AutoReplace_TitleFallbackSurvivesMultiplePollsWithoutRepeatingSearch()
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.SetupResults();
+            f.Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook
+            {
+                Id = 7,
+                Title = "Book",
+                Authors = ["A"],
+                Asin = "B123456789",
+                QualityProfile = new QualityProfile()
+            });
+            var calls = new List<string>();
+            var reply = new TaskCompletionSource<List<IndexerSearchResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var pending = new StalledReleaseSearch("d1", (query, _) =>
+            {
+                calls.Add(query);
+                return query == "Book" ? reply.Task : Task.FromResult(new List<IndexerSearchResult>());
+            }, TimeProvider.System);
+            Task<ReplacementOutcome> Poll() => f.Service.TryAutoReplaceAsync("d1", TorrentClient(),
+                Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove }, pendingSearch: pending);
+
+            Assert.Equal(ReplacementOutcomeKind.Searching, (await Poll()).Kind);
+            Assert.Equal(ReplacementOutcomeKind.Searching, (await Poll()).Kind);
+            reply.SetResult([SearchResultConverters.ToIndexerSearchResult(Release("2", "Book Good Release", 4))]);
+            await pending.GetOrStart("Book", CancellationToken.None);
+            Assert.True((await Poll()).Success);
+            Assert.Equal(["Book A", "Book"], calls);
+            f.VerifySubmissions(Times.Once());
+        }
+
+        [Fact]
+        public async Task AutoReplace_DiscardingPendingLookupCancelsOnlyThatSearch()
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            var reply = new TaskCompletionSource<List<IndexerSearchResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = new StalledReleaseSearch("d1", (_, token) =>
+            {
+                token.Register(() => reply.TrySetCanceled(token));
+                return reply.Task;
+            }, TimeProvider.System);
+            var result = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(), Policy, pendingSearch: pending);
+            Assert.Equal(ReplacementOutcomeKind.Searching, result.Kind);
+            pending.Dispose();
+            Assert.True(reply.Task.IsCanceled);
+            f.VerifySubmissions(Times.Never());
+        }
+
         [Fact]
         public async Task AutoReplace_SearchTimeoutBacksOffWithoutSpendingAttempts()
         {
