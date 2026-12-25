@@ -85,7 +85,7 @@ namespace Listenarr.Application.Downloads.Stalls
                         }
 
                         var scored = await qualityProfileService.ScoreSearchResults(eligible, audiobook.QualityProfile);
-                        foreach (var score in scored.Where(score => !score.IsRejected).OrderByDescending(score => score.TotalScore))
+                        foreach (var score in AudiobookSearchResultMatcher.RankEligible(audiobook, scored))
                         {
                             budget.Token.ThrowIfCancellationRequested();
                             var choice = TrustedDownloadCandidateFactory.Create(score.SearchResult);

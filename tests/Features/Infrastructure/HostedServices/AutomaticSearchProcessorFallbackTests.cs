@@ -551,6 +551,25 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
     }
 
     [Fact]
+    public async Task SearchAudiobookAsync_ContinuesAfterBlockedFirstQuery()
+    {
+        using var fixture = new Fixture(("blocked", 100), ("available", 80));
+        fixture.Audiobook.Authors = ["Troy Ashford"];
+        fixture.Rejections.Setup(repository => repository.ListAsync(
+                fixture.Audiobook.Id, It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ReleaseRejection { AudiobookId = fixture.Audiobook.Id, ReleaseKey = ReleaseRejection.IdKey("blocked") }]);
+        fixture.Search.Setup(service => service.SearchAsync(
+                "Test Book Troy Ashford", It.IsAny<string?>(), It.IsAny<List<string>?>(),
+                It.IsAny<SearchSortBy>(), It.IsAny<SearchSortDirection>(), true))
+            .ReturnsAsync([fixture.Results[0]]);
+
+        await fixture.Processor.SearchAudiobookAsync(fixture.Audiobook.Id, CancellationToken.None);
+
+        Assert.NotEmpty(fixture.SearchQueries);
+        Assert.Equal(["available"], fixture.SubmissionOrder);
+    }
+
+    [Fact]
     public async Task SearchAudiobookAsync_StopsAfterFirstQueryThatMatchesTheBook()
     {
         using var fixture = new Fixture(("release", 100));

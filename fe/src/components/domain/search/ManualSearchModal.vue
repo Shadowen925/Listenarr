@@ -471,7 +471,12 @@ const displayResults = computed(() => {
     if (hasA !== hasB) return hasA ? -1 : 1
     if (!hasA && !hasB) return 0
 
-    if (scoreA === scoreB) return 0
+    if (scoreA === scoreB) {
+      if (getSourceType(a) === 'torrent' && getSourceType(b) === 'torrent') {
+        return (b.seeders ?? 0) - (a.seeders ?? 0)
+      }
+      return 0
+    }
     // scoreA and scoreB are guaranteed to be numbers here (checked above), coerce to number for TS
     const sA = scoreA as number
     const sB = scoreB as number
@@ -955,8 +960,14 @@ function buildQueryVariants(): string[] {
   const seen = new Set<string>()
   const variants: string[] = []
   for (const parts of candidates) {
-    const query = parts.filter((p) => p && p.trim()).join(' ').trim()
-    const key = query.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase()
+    const query = parts
+      .filter((p) => p && p.trim())
+      .join(' ')
+      .trim()
+    const key = query
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+      .toLowerCase()
     if (key && !seen.has(key)) {
       seen.add(key)
       variants.push(query)
@@ -1174,7 +1185,7 @@ function getManualScoreTooltip(resultId: string): string {
     ? `Evidence: ${score.editionMatchEvidence.join(', ')}`
     : ''
   const conflicts = score.editionMatchConflicts?.length
-    ? `Conflicts: ${score.editionMatchConflicts.join(', ')}`
+    ? `Conflicts: ${score.editionMatchConflicts.map((reason) => (reason === 'MultiBookCollection' ? 'Collection instead of one book' : reason.replace(/([a-z])([A-Z])/g, '$1 $2'))).join(', ')}`
     : ''
   return [qualityDetails, editionSummary, evidence, conflicts].filter(Boolean).join('\n')
 }

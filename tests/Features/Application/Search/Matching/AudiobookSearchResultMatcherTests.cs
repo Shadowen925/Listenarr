@@ -8,6 +8,63 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
     public class AudiobookSearchResultMatcherTests : BaseTests
     {
         [Theory]
+        [InlineData("The Lost Hero", false)]
+        [InlineData("Hero - Alethea Kontis", true)]
+        public void MatchesIdentity_RequiresCorroborationForOneWordTitle(string release, bool expected)
+        {
+            var book = new Audiobook { Title = "Hero", Authors = ["Alethea Kontis"] };
+            Assert.Equal(expected, AudiobookSearchResultMatcher.MatchesIdentity(book, new SearchResult { Title = release }));
+        }
+
+        [Theory]
+        [InlineData("Royal Assassin - Farseer Trilogy Books 1-3", false)]
+        [InlineData("Royal Assassin - Complete Trilogy", false)]
+        [InlineData("Farseer Box Set - Royal Assassin", false)]
+        [InlineData("Royal Assassin - Farseer Trilogy Book 2 of 3", true)]
+        [InlineData("Royal Assassin MP3 64-128 kbps", true)]
+        [InlineData("Another Title - A Fantasy Adventure", false)]
+        public void MatchesIdentity_RequiresSingleBookAndMainTitle(string release, bool expected)
+        {
+            var book = new Audiobook { Title = "Royal Assassin", Subtitle = "A Fantasy Adventure", Authors = ["Robin Hobb"] };
+            var result = new SearchResult { Title = release, Artist = "Unknown Author" };
+            Assert.Equal(expected, AudiobookSearchResultMatcher.MatchesIdentity(book, result));
+        }
+
+        [Fact]
+        public void MatchesIdentity_AllowsRequestedBoxSet()
+        {
+            var book = new Audiobook { Title = "The Farseer Box Set" };
+            Assert.True(AudiobookSearchResultMatcher.MatchesIdentity(book, new SearchResult { Title = book.Title }));
+        }
+
+        [Fact]
+        public void MatchesIdentity_DoesNotCreditAuthorFromPromotionalCopy()
+        {
+            var book = new Audiobook { Title = "Hero", Authors = ["Alethea Kontis"] };
+            var result = new SearchResult { Title = "Hero", Artist = "Other Author", Description = "For fans of Alethea Kontis" };
+            Assert.False(AudiobookSearchResultMatcher.MatchesIdentity(book, result));
+        }
+
+        [Fact]
+        public void RankEligible_PrefersRequestedNarrationThenUnspecifiedAndSkipsRejected()
+        {
+            var book = new Audiobook { Title = "Golden Fool", Narrators = ["James Langton"] };
+            QualityScore Score(string narrator, int quality, int seeds) => new()
+            {
+                SearchResult = new SearchResult { Title = "Golden Fool", Narrator = narrator, DownloadType = "Torrent", Seeders = seeds },
+                TotalScore = quality
+            };
+            var other = Score("Nick Taylor", 99, 120);
+            var unknown = Score("", 80, 7);
+            var match = Score("James Langton", 70, 4);
+            var healthier = Score("James Langton", 70, 10);
+            var rejected = Score("James Langton", 100, 30);
+            rejected.RejectionReasons.Add("Blocked");
+            Assert.Equal([healthier, match, unknown, other],
+                AudiobookSearchResultMatcher.RankEligible(book, [other, unknown, match, rejected, healthier]));
+        }
+
+        [Theory]
         [InlineData("Fool's Fate", "Realm of the Elderlings", "Assassins Fate (The Fitz and The Fool Trilogy #3)", false)]
         [InlineData("Fool's Fate", "Realm of the Elderlings", "Fools Fate - Robin Hobb [MP3]", true)]
         [InlineData("The Farseer: Assassin's Apprentice", "Farseer Trilogy", "Robin Hobb - The Farseer Trilogy", false)]

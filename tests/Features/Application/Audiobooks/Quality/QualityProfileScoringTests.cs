@@ -467,8 +467,10 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Quality
             Assert.True(score.RejectionReasons.Count > 0, "Expected rejection reasons for forbidden word");
         }
 
-        [Fact]
-        public async Task MissingSeeders_ShouldBe_TreatedAsZero_And_Rejected()
+        [Theory]
+        [InlineData("Torrent")]
+        [InlineData("torrent")]
+        public async Task MissingSeeders_ShouldBe_TreatedAsZero_And_Rejected(string downloadType)
         {
             var service = CreateService();
             var profile = new QualityProfile
@@ -488,7 +490,7 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Quality
                 Format = "mp3",
                 Quality = "320",
                 Language = "English",
-                DownloadType = "torrent",
+                DownloadType = downloadType,
                 Seeders = null,
                 PublishedDate = DateTime.UtcNow.ToString("o")
             };

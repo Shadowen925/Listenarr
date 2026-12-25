@@ -65,6 +65,11 @@ namespace Listenarr.Application.Search.Matching
                 positiveEvidence.Add("AbridgementMatch");
             }
 
+            if (IsCollection(result.Title) && !IsCollection(audiobook.Title))
+            {
+                conflicts.Add("MultiBookCollection");
+            }
+
             var titleMatches = MatchesTitle(audiobook, result);
             if (titleMatches)
             {
@@ -116,7 +121,8 @@ namespace Listenarr.Application.Search.Matching
                 return new AudiobookMatchEvidence(false, 0, positiveEvidence, conflicts);
             }
 
-            var accepted = titleMatches || seriesPositionMatches || asinMatches;
+            var accepted = seriesPositionMatches || asinMatches
+                || (titleMatches && (authorMatches || !NeedsAuthorConfirmation(audiobook)));
             if (!accepted)
             {
                 conflicts.Add("InsufficientIdentityEvidence");
@@ -139,6 +145,10 @@ namespace Listenarr.Application.Search.Matching
                         + (narratorMatches ? 5 : 0)
                         + (runtimeMatches ? 3 : 0)
                         + (languageEvidence.Matches ? 2 : 0));
+            }
+            if (!asinMatches && !narratorMatches && HasDifferentNarrator(audiobook, result))
+            {
+                confidence = Math.Max(0, confidence - 5);
             }
             return new AudiobookMatchEvidence(accepted, confidence, positiveEvidence, conflicts);
         }
@@ -195,7 +205,9 @@ namespace Listenarr.Application.Search.Matching
                 return false;
             }
 
-            var candidate = Tokenize(string.Join(" ", result.Narrator, result.Title, result.Description));
+            var candidate = Tokenize(string.IsNullOrWhiteSpace(result.Narrator)
+                ? string.Join(" ", result.Title, result.Description)
+                : result.Narrator);
             return expectedNarrators.Any(expected => expected.All(candidate.Contains));
         }
 
@@ -304,8 +316,7 @@ namespace Listenarr.Application.Search.Matching
                     return true;
                 }
             }
-            return GetTitleVariants(audiobook.Title, series)
-                .Concat(GetTitleVariants(audiobook.Subtitle, series))
+            return GetTitleVariants(string.IsNullOrWhiteSpace(audiobook.Title) ? audiobook.Subtitle : audiobook.Title, series)
                 .Any(title => ContainsTitle(result.Title ?? "", title)
                     || ContainsTitle(result.Subtitle ?? "", title)
                     || ContainsTitle(result.Album ?? "", title));
@@ -327,15 +338,15 @@ namespace Listenarr.Application.Search.Matching
                 " ",
                 result.Artist,
                 result.Title,
-                result.Album,
-                result.Description,
-                result.Publisher));
+                result.Album));
             if (expectedAuthors.Any(expected => expected.All(candidateTokens.Contains)))
             {
                 return (true, false);
             }
 
-            return (false, Tokenize(result.Artist).Count > 0);
+            return (false, !string.IsNullOrWhiteSpace(result.Artist)
+                && Normalize(result.Artist).Trim() is not ("unknown author" or "unknown" or "various artists")
+                && !ContainsTitle(result.Artist, audiobook.Title ?? ""));
         }
 
         private static bool HasEditionConflict(Audiobook audiobook, SearchResult result)

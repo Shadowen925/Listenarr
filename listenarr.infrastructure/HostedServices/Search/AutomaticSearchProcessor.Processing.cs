@@ -112,10 +112,17 @@ namespace Listenarr.Infrastructure.HostedServices.Search
             var identityMatchCount = 0;
             var qualityRejectedCount = 0;
             var indexerOutcomes = new List<AutomaticSearchIndexerOutcome>();
+            var rejectedReleases = await ReleaseRejectionSet.LoadAsync(releaseRejections, audiobook.Id, stoppingToken);
+
+            // Never re-grab a release that failed or was already grabbed (like Sonarr's history check).
+            foreach (var priorDownload in allDownloads.Where(download =>
+                download.Status is not (DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.Paused)))
+                rejectedReleases.AddDownload(priorDownload);
+
             Exception? lastSearchException = null;
             try
             {
-                var collected = await CollectSearchResultsAsync(searchService, searchQueries, audiobook.Id, audiobook);
+                var collected = await CollectSearchResultsAsync(searchService, searchQueries, audiobook.Id, audiobook, rejectedReleases);
                 rawSearchResults = collected.Results;
                 attemptedQueries = collected.QueriesAttempted;
                 successfulQueries = collected.SuccessfulQueryCount;
@@ -231,16 +238,6 @@ namespace Listenarr.Infrastructure.HostedServices.Search
             // Score results against quality profile
             var scoredResults = await qualityProfileService.ScoreSearchResults(searchResults, audiobook.QualityProfile);
             qualityRejectedCount = scoredResults.Count(result => result.IsRejected);
-            var rejectedReleases = new ReleaseRejectionSet();
-            foreach (var rejection in await releaseRejections.ListAsync(audiobook.Id, 1000, stoppingToken))
-            {
-                rejectedReleases.AddKey(rejection.ReleaseKey);
-            }
-
-            // Never re-grab a release that failed or was already grabbed (like Sonarr's history check).
-            foreach (var priorDownload in allDownloads.Where(download =>
-                download.Status is not (DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.Paused)))
-                rejectedReleases.AddDownload(priorDownload);
             var releaseRejectionCount = scoredResults.Count(result =>
                 rejectedReleases.Matches(result.SearchResult));
             scoredResults = [.. scoredResults.Where(result => !rejectedReleases.Matches(result.SearchResult))];
@@ -265,11 +262,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
                 releaseRejectionCount,
                 scoredResults);
 
-            var eligibleResults = scoredResults
-                .Where(result => !result.IsRejected)
-                .OrderByDescending(result =>
-                    AudiobookSearchResultMatcher.EvaluateIdentity(audiobook, result.SearchResult).Confidence)
-                .ThenByDescending(result => result.TotalScore)
+            var eligibleResults = AudiobookSearchResultMatcher.RankEligible(audiobook, scoredResults)
                 .Where(result => string.IsNullOrWhiteSpace(bestExistingQuality)
                     || _qualityEvaluator.IsQualityBetter(
                         result.SearchResult.Quality,

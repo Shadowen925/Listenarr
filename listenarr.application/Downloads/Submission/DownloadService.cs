@@ -17,6 +17,7 @@
  */
 
 using Listenarr.Application.Common;
+using Listenarr.Application.Downloads.Stalls;
 using Listenarr.Application.Search.Matching;
 using Microsoft.Extensions.Logging;
 
@@ -39,6 +40,7 @@ namespace Listenarr.Application.Downloads.Submission
         IDownloadSubmissionPreparer submissionPreparer,
         DirectDownloadWorkflow directDownloadWorkflow,
         DownloadRemovalWorkflow downloadRemovalWorkflow,
+        IReleaseRejectionRepository releaseRejections,
         IQuickAddOperationRepository quickAddOperations) : IDownloadService
     {
         // Cache expiration constants
@@ -150,7 +152,9 @@ namespace Listenarr.Application.Downloads.Submission
             // by the background/manual 'search-and-download' endpoint), so set isAutomaticSearch
             // to true to ensure only indexers are queried (no Amazon/Audible scraping).
             var searchResults = await searchService.SearchAsync(searchQuery, isAutomaticSearch: true);
-            searchResults = searchResults?.Where(result => AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result)).ToList() ?? [];
+            var excluded = await ReleaseRejectionSet.LoadAsync(releaseRejections, audiobookId);
+            searchResults = searchResults?.Where(result => !excluded.Matches(result)
+                && AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result)).ToList() ?? [];
 
             if (searchResults == null || !searchResults.Any())
             {
@@ -179,11 +183,8 @@ namespace Listenarr.Application.Downloads.Submission
             }
 
             // Only consider non-rejected, score > 0 results
-            var topResult = scoredResults
-                .Where(s => !s.IsRejected && s.TotalScore > 0)
-                .OrderByDescending(s =>
-                    AudiobookSearchResultMatcher.EvaluateIdentity(audiobook, s.SearchResult).Confidence)
-                .ThenByDescending(s => s.TotalScore)
+            var topResult = AudiobookSearchResultMatcher.RankEligible(audiobook, scoredResults)
+                .Where(score => score.TotalScore > 0)
                 .FirstOrDefault();
 
             if (topResult == null)

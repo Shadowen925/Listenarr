@@ -6,6 +6,17 @@ namespace Listenarr.Application.Downloads.Stalls
     {
         private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
 
+        public static async Task<ReleaseRejectionSet> LoadAsync(
+            IReleaseRejectionRepository repository, int audiobookId, CancellationToken ct = default)
+        {
+            var excluded = new ReleaseRejectionSet();
+            foreach (var rejection in await repository.ListAsync(audiobookId, 1000, ct))
+            {
+                excluded.AddKey(rejection.ReleaseKey);
+            }
+            return excluded;
+        }
+
         public static string[] GetDownloadReleaseKeys(Download download)
         {
             var releaseKeys = new[]

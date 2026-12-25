@@ -313,11 +313,7 @@ namespace Listenarr.Application.Downloads.Stalls
 
         private async Task<ReleaseRejectionSet> GetExcludedReleasesAsync(int audiobookId, Download current, CancellationToken ct)
         {
-            var excluded = new ReleaseRejectionSet();
-            foreach (var rejection in await rejections.ListAsync(audiobookId, 1000, ct))
-            {
-                excluded.AddKey(rejection.ReleaseKey);
-            }
+            var excluded = await ReleaseRejectionSet.LoadAsync(rejections, audiobookId, ct);
 
             excluded.AddDownload(current);
             // A pack can appear under different names for multiple books. Deluge

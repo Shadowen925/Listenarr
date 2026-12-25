@@ -457,7 +457,7 @@ describe('ManualSearchModal.vue', () => {
             matchesAudiobookEdition: false,
             editionMatchConfidence: 20,
             editionMatchEvidence: ['Title overlap'],
-            editionMatchConflicts: ['ConflictingNarrator'],
+            editionMatchConflicts: ['ConflictingNarrator', 'MultiBookCollection'],
           },
         ] as never,
     )
@@ -494,7 +494,7 @@ describe('ManualSearchModal.vue', () => {
       'Selected edition: Does not match',
     )
     expect(wrapper.find('.col-score [title]').attributes('title')).toContain(
-      'Conflicts: ConflictingNarrator',
+      'Conflicts: Conflicting Narrator, Collection instead of one book',
     )
   })
 

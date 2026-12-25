@@ -16,7 +16,8 @@ public partial class AutomaticSearchProcessor
         ISearchService searchService,
         IReadOnlyList<string> searchQueries,
         int audiobookId,
-        Audiobook? audiobook = null)
+        Audiobook? audiobook = null,
+        Listenarr.Application.Downloads.Stalls.ReleaseRejectionSet? excluded = null)
     {
         var results = new List<SearchResult>();
         var queriesAttempted = new List<string>();
@@ -104,7 +105,10 @@ public partial class AutomaticSearchProcessor
             // Queries run broad-to-narrow; once one yields releases matching this book, the rest only
             // add indexer load (some indexers take ~7s per query).
             if (audiobook != null
-                && queryResults.Any(result => Listenarr.Application.Search.Matching.AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result)))
+                && queryResults.Any(result => excluded?.Matches(result) != true
+                    && (!string.Equals(result.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
+                        || (result.Seeders ?? 0) >= (audiobook.QualityProfile?.MinimumSeeders ?? 0))
+                    && Listenarr.Application.Search.Matching.AudiobookSearchResultMatcher.MatchesIdentity(audiobook, result)))
             {
                 break;
             }
