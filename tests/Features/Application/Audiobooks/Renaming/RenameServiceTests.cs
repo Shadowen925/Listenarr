@@ -189,6 +189,36 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Renaming
         }
 
         [Fact]
+        public async Task PreviewRename_NumbersTracksNaturallyWithPartCount()
+        {
+            var shelf = Path.Join(_tempRoot, "shelf");
+            Directory.CreateDirectory(shelf);
+            var (service, db, _) = BuildService(new ApplicationSettings
+            {
+                OutputPath = Path.Join(_tempRoot, "library"),
+                FolderNamingPattern = "{Author}/{Title}",
+                MultiFileNamingPattern = "{Title} - Part({PartNumber:smart}-{PartCount:smart})"
+            });
+            db.Audiobooks.Add(new Audiobook
+            {
+                Id = 2,
+                Title = "Example",
+                BasePath = shelf,
+                Files = Enumerable.Range(1, 12).Select(i => new AudiobookFile
+                {
+                    Id = i,
+                    AudiobookId = 2,
+                    Path = Path.Join(shelf, $"Track {i}.mp3"),
+                    Format = "mp3"
+                }).ToList()
+            });
+            await db.SaveChangesAsync();
+            var preview = Assert.Single(await service.PreviewRenameAsync([2]));
+            Assert.Equal(12, preview.FileRenames.Count);
+            Assert.All(preview.FileRenames, f => Assert.Equal($"Example - Part({f.FileId:00}-12).mp3", f.NewFilename));
+        }
+
+        [Fact]
         public async Task PreviewRename_PreservesCustomBasePath()
         {
             var outputPath = Path.Join(_tempRoot, "library");

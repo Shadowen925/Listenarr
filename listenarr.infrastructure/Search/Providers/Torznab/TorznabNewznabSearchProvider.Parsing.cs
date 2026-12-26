@@ -73,6 +73,20 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                     var newznabNs = System.Xml.Linq.XNamespace.Get("http://www.newznab.com/DTD/2010/feeds/attributes/");
                     var attributes = item.Elements(torznabNs + "attr").Concat(item.Elements(newznabNs + "attr")).ToList();
 
+                    // Jackett can put the parent Audio category before the audiobook subcategory.
+                    var categories = item.Elements("category").Select(element => element.Value)
+                        .Concat(attributes.Where(a => (string?)a.Attribute("name") == "category")
+                            .Select(a => (string?)a.Attribute("value") ?? string.Empty));
+                    if (categories.Any(value => value.Trim() == "3030"))
+                    {
+                        result.Category = "3030";
+                    }
+                    else if (TorznabNewznabRequestBuilder.IsAudiobookOnlyTorznab(indexer))
+                    {
+                        // A feed may ignore cat=3030. Do not assume unclassified releases are books.
+                        continue;
+                    }
+
                     foreach (var attr in attributes)
                     {
                         var name = attr.Attribute("name")?.Value;

@@ -26,6 +26,39 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
         }
 
         [Fact]
+        public void IndexerQueries_KeepOriginalAndTryShortTermsBeforeIdentifiers()
+        {
+            var book = new Audiobook
+            {
+                Title = "Fool’s Quest (Book 2)",
+                Authors = ["Robin Hobb"],
+                Asin = "B123456789"
+            };
+            var recovery = AudiobookSearchQueryPlanner.BuildIndexerQueries(book, recovery: true);
+            Assert.Equal(["Fool’s Quest (Book 2) Robin Hobb", "Fool's Quest", "Fools Quest", "Hobb Quest", "B123456789"], recovery);
+            var automatic = AudiobookSearchQueryPlanner.BuildIndexerQueries(book);
+            Assert.All(recovery, query => Assert.Contains(query, automatic));
+            Assert.True(automatic.Count <= AudiobookSearchQueryPlanner.DefaultMaxQueries);
+        }
+
+        [Theory]
+        [InlineData("Mad Ship", "Hobb Ship")]
+        [InlineData("Ship of Destiny", "Hobb Destiny")]
+        public void RecoveryQueries_KeepCoreTitleAndAvoidUnboundedAuthorSearches(string title, string expected)
+        {
+            var book = new Audiobook { Title = title, Authors = ["Robin Hobb"] };
+            var queries = AudiobookSearchQueryPlanner.BuildIndexerQueries(book, recovery: true);
+            Assert.Equal([title + " Robin Hobb", title, expected], queries);
+        }
+
+        [Fact]
+        public void RecoveryQueries_NoAuthorDoesNotGenerateSingleKeywordFallback()
+        {
+            var book = new Audiobook { Title = "Ship of Destiny" };
+            Assert.Equal(["Ship of Destiny"], AudiobookSearchQueryPlanner.BuildIndexerQueries(book, recovery: true));
+        }
+
+        [Fact]
         public void Planner_ProducesBroadVariantsWithoutDuplicates()
         {
             var book = new Audiobook

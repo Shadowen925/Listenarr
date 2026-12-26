@@ -71,6 +71,9 @@ namespace Listenarr.Api.Dtos.ManualImport
         public int? SequenceNumberHint { get; set; }
 
         [JsonIgnore]
+        public int? PartCountHint { get; set; }
+
+        [JsonIgnore]
         public int? DiskNumberHint { get; set; }
 
         [JsonIgnore]

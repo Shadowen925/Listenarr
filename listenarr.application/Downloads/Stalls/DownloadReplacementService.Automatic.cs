@@ -152,11 +152,7 @@ namespace Listenarr.Application.Downloads.Stalls
                     }
 
                     // Broad title fallback still goes through identity, quality and ownership checks.
-                    var queries = new[] { DownloadSearchQueryBuilder.Build(audiobook), AudiobookSearchQueryPlanner.GetCoreTitle(audiobook.Title), audiobook.Asin }
-                        .Where(value => !string.IsNullOrWhiteSpace(value))
-                        .Select(value => value!.Trim())
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToList();
+                    var queries = AudiobookSearchQueryPlanner.BuildIndexerQueries(audiobook, recovery: true).ToList();
                     var start = pendingSearch?.CurrentQuery is string currentQuery ? queries.IndexOf(currentQuery) : 0;
                     if (start < 0)
                     {

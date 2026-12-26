@@ -8,6 +8,34 @@ namespace Listenarr.Tests.Features.Infrastructure.Search.Providers.Torznab;
 [Trait("Category", "Search")]
 public sealed class TorznabNewznabSearchProviderTests : BaseTests
 {
+    [Theory]
+    [InlineData("Torznab", "3030", "3000", "3030", 2)]
+    [InlineData("Torznab", "3030", null, "3030", 2)]
+    [InlineData("Torznab", "", "3000", "3000", 5)]
+    [InlineData("Newznab", "3030", "3000", "3000", 5)]
+    public async Task SearchAsync_RespectsAudiobookOnlyFeed(string implementation, string configured, string? requested, string expected, int count)
+    {
+        const string xml = """
+            <rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
+              <item><title>Mixed</title><category>3000</category><category>3030</category><link>magnet:?xt=1</link></item>
+              <item><title>Attribute</title><torznab:attr name="category" value="3030"/><link>magnet:?xt=2</link></item>
+              <item><title>Music</title><category>3000</category><link>magnet:?xt=3</link></item>
+              <item><title>Film</title><category>2000</category><link>magnet:?xt=4</link></item>
+              <item><title>Unknown</title><link>magnet:?xt=5</link></item>
+            </channel></rss>
+            """;
+        using var http = new HttpClient(new DelegatingHandlerMock((request, _) =>
+        {
+            Assert.Contains($"cat={expected}", request.RequestUri!.Query.Split('?', '&'));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(xml) });
+        }));
+        var provider = new TorznabNewznabSearchProvider(http, NullLogger<TorznabNewznabSearchProvider>.Instance);
+        var indexer = new Indexer { Name = "Test", Implementation = implementation, Url = "https://indexer.example/api", Categories = configured };
+        var results = await provider.SearchAsync(indexer, "Book", requested);
+        Assert.Equal(count, results.Count);
+        Assert.Equal(new[] { "Mixed", "Attribute" }, results.Where(r => r.Category == "3030").Select(r => r.Title));
+    }
+
     [Fact]
     public async Task ConcurrentSearches_ShareOnlyIdenticalRequestsAndDoNotCacheTheResponse()
     {

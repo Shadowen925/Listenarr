@@ -97,6 +97,11 @@ namespace Listenarr.Application.Downloads.Import
             try
             {
                 var completedFileAction = settings.CompletedFileAction;
+                if (options?.DeferSourceRemoval == true && completedFileAction == FileAction.Move)
+                {
+                    // Deluge owns the originals until the whole book passes verification.
+                    completedFileAction = FileAction.Copy;
+                }
 
                 if (settings.ExtractArchives || options?.ForceArchiveExtraction == true)
                 {
@@ -307,6 +312,12 @@ namespace Listenarr.Application.Downloads.Import
                                 effectiveDiskNumber,
                                 effectiveChapterNumber,
                                 Path.GetFileNameWithoutExtension(file));
+
+                            if (isMultiFileBatch && plan != null)
+                            {
+                                variablesForFile["PartNumber"] = plan.SequenceNumber;
+                                variablesForFile["PartCount"] = plannedAudioFiles.Count;
+                            }
 
                             var folderRelative = fileNamingService.ApplyNamingPattern(folderPattern, variablesForFile, treatAsFilename: false);
                             if (string.IsNullOrEmpty(audiobook.BasePath) && !string.IsNullOrWhiteSpace(folderRelative))

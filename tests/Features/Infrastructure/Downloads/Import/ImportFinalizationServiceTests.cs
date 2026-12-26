@@ -352,6 +352,97 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Import
                 (await _downloadRepository.GetByIdAsync(download.Id))!.Status);
         }
 
+        [Theory]
+        [InlineData(99.99, 4)]
+        [InlineData(100, 5)]
+        [InlineData(100, 0)]
+        public async Task Deluge_RejectsIncompleteOrTruncatedFiles(double progress, int size)
+        {
+            var file = await CreateAudioOutputAsync(await CreateAudiobook());
+            var download = new Download { AudiobookId = 1 };
+            download.SetExternalId("hash");
+            var item = new QueueItem
+            {
+                Id = "hash",
+                Status = "completed",
+                Progress = progress,
+                SourceFiles = [file.Path],
+                ReportedFileSizes = [size]
+            };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                DelugeImportManifest.CaptureAsync(download, item, default));
+        }
+
+        [Theory]
+        [InlineData("changed")]
+        [InlineData("missing-track")]
+        [InlineData("valid")]
+        public async Task Deluge_RequiresVerifiedAudioAtCommitAndCleanup(string scenario)
+        {
+            var audiobook = await _audiobookRepository.AddAsync(new AudiobookBuilder()
+                .WithBasePath(FileService.GetTempDirectory("deluge-library")).Build());
+            var output = await RegisterAudioOutputAsync(audiobook);
+            var client = await CreateDownloadClientConfiguration();
+            var download = await _downloadRepository.AddAsync(new DownloadBuilder()
+                .WithAudiobook(audiobook).WithDownloadClientConfiguration(client)
+                .WithExternalId("hash").WithStatus(DownloadStatus.ImportPending).Build());
+            var job = CreateFinalizableJob(download);
+            var source = Path.Join(FileService.GetTempDirectory("deluge-test"), "book.m4b");
+            File.Copy(output.Path, source);
+            var item = new QueueItem
+            {
+                Id = "hash",
+                Status = "completed",
+                Progress = 100,
+                SourceFiles = [source],
+                ReportedFileSizes = [4]
+            };
+            if (scenario == "missing-track")
+            {
+                File.Copy(source, source + ".mp3");
+                item.SourceFiles.Add(source + ".mp3");
+                item.ReportedFileSizes.Add(4);
+            }
+            job.JobData[DelugeImportManifest.Key] = JsonSerializer.Serialize(
+                await DelugeImportManifest.CaptureAsync(download, item, default));
+            job.JobData[ImportFinalizationService.ImportedAudioOutputsJobDataKey] =
+                JsonSerializer.Serialize(new[] { output });
+            await _downloadProcessingJobRepository.AddAsync(job);
+            var service = Assert.IsType<ImportFinalizationService>(_provider.GetRequiredService<IImportFinalizationService>());
+            Task Commit() => service.FinalizeAsync(job.Id, download.Id, audiobook.Id,
+                "Book", client.Id, "deluge-test", sourceRetained: false);
+            if (scenario == "changed")
+                await File.WriteAllBytesAsync(output.Path, [9, 8, 7, 6]);
+            if (scenario != "valid")
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(Commit);
+                Assert.Equal(DownloadStatus.ImportPending, (await _downloadRepository.GetByIdAsync(download.Id))!.Status);
+            }
+            else
+            {
+                await Commit();
+                var committed = Assert.Single(await _downloadProcessingJobRepository.GetByDownloadIdAsync(download.Id));
+                var moved = (await _downloadRepository.GetByIdAsync(download.Id))!;
+                Assert.Equal(DownloadStatus.Moved, moved.Status);
+                Task Verify() => service.VerifyDelugeCleanupAsync(committed, moved, item, default);
+                await Verify();
+                await File.WriteAllBytesAsync(source, [9, 8, 7, 6]);
+                await Assert.ThrowsAsync<InvalidOperationException>(Verify);
+                File.Copy(output.Path, source, overwrite: true);
+                await File.WriteAllBytesAsync(output.Path, [9, 8, 7, 6]);
+                await Assert.ThrowsAsync<InvalidOperationException>(Verify);
+            }
+        }
+
+        [Fact]
+        public void Deluge_RejectsGapsOnlyForExplicitNumberedTracks()
+        {
+            DelugeImportManifest.ValidateNumbering(["Chapter 1.mp3", "Chapter 3.mp3"]);
+            DelugeImportManifest.ValidateNumbering(["Book 01 of 02.mp3", "Book 02 of 02.mp3", "cover.jpg"]);
+            Assert.Throws<InvalidOperationException>(() =>
+                DelugeImportManifest.ValidateNumbering(["Book 001 of 003.mp3", "Book 003 of 003.mp3"]));
+        }
+
         private DownloadProcessingJob CreateFinalizableJob(Download download)
         {
             var job = new DownloadProcessingJobBuilder()

@@ -134,12 +134,14 @@ namespace Listenarr.Application.Audiobooks.Renaming
             }
 
             return resolvedFiles
-                .OrderBy(file => file.Path, semantics.Comparer)
+                .OrderBy(file => MultiFileImportPlanner.ToNaturalSortKey(file.Path), StringComparer.Ordinal)
+                .ThenBy(file => file.Path, semantics.Comparer)
                 .Select((file, index) => new PreviewFileEntry(
                     file.FileId,
                     file.Path,
                     Path.GetExtension(file.Path) ?? ".m4b",
-                    index + 1))
+                    index + 1,
+                    resolvedFiles.Count))
                 .ToList();
         }
 
@@ -148,6 +150,10 @@ namespace Listenarr.Application.Audiobooks.Renaming
             var folderPattern = settings.FolderNamingPattern;
             var filePattern = isMultiFile ? settings.MultiFileNamingPattern : settings.FileNamingPattern;
             var variables = BuildNamingVariables(audiobook, folderPattern, filePattern, file.SequenceNumber, isMultiFile);
+            if (isMultiFile)
+            {
+                variables["PartCount"] = file.PartCount;
+            }
             var patternHasNumberTokens = !string.IsNullOrWhiteSpace(filePattern)
                 && (filePattern.IndexOf("DiskNumber", StringComparison.OrdinalIgnoreCase) >= 0 || filePattern.IndexOf("ChapterNumber", StringComparison.OrdinalIgnoreCase) >= 0 || filePattern.IndexOf("PartNumber", StringComparison.OrdinalIgnoreCase) >= 0);
 
@@ -464,6 +470,6 @@ namespace Listenarr.Application.Audiobooks.Renaming
                 || pattern.IndexOf('/') >= 0
                 || pattern.IndexOf('\\') >= 0;
 
-        private sealed record PreviewFileEntry(int FileId, string CurrentPath, string Extension, int SequenceNumber);
+        private sealed record PreviewFileEntry(int FileId, string CurrentPath, string Extension, int SequenceNumber, int PartCount);
     }
 }

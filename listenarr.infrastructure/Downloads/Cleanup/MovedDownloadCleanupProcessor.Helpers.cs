@@ -30,7 +30,8 @@ namespace Listenarr.Infrastructure.Downloads.Cleanup
             string CorrelationId,
             string? ProcessingJobId,
             DateTime? ProvenAt,
-            bool? SourceRetained = null)
+            bool? SourceRetained = null,
+            DownloadProcessingJob? Job = null)
         {
             public bool AllowsDestructiveCleanup =>
                 Kind is not ImportProofKind.LegacyMovedState
@@ -197,7 +198,8 @@ namespace Listenarr.Infrastructure.Downloads.Cleanup
                             out var retainedValue)
                         && bool.TryParse(retainedValue, out var sourceRetained)
                             ? sourceRetained
-                            : persistedSourceRetained);
+                            : persistedSourceRetained,
+                    completedJob);
             }
 
             var importedHistory = await historyRepository.GetSucceededImportedByDownloadIdAsync(

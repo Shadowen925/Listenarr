@@ -409,6 +409,41 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
         }
 
         [Fact]
+        public async Task AutoReplace_ShortQueryStillRequiresTheRightAuthor()
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.SetupResults();
+            f.Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook
+            {
+                Id = 7,
+                Title = "Fools Quest",
+                Authors = ["Robin Hobb"],
+                QualityProfile = new QualityProfile()
+            });
+            var wrong = Release("2", "Fool's Quest - Other Writer", 50);
+            wrong.Artist = "Other Writer";
+            var correct = Release("3", "Robin Hobb - Fool's Quest", 4);
+            correct.Artist = "Robin Hobb";
+            var calls = new List<string>();
+            using var pending = new StalledReleaseSearch("d1", (query, _) =>
+            {
+                calls.Add(query);
+                return Task.FromResult<List<IndexerSearchResult>>(query == "Hobb Quest"
+                    ? [SearchResultConverters.ToIndexerSearchResult(wrong), SearchResultConverters.ToIndexerSearchResult(correct)]
+                    : []);
+            }, TimeProvider.System);
+
+            var result = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(),
+                Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove }, pendingSearch: pending);
+
+            Assert.Equal(["Fools Quest Robin Hobb", "Fools Quest", "Hobb Quest"], calls);
+            Assert.True(result.Success, result.Message);
+            var scored = Assert.IsType<List<SearchResult>>(Assert.Single(f.Quality.Invocations).Arguments[0]);
+            Assert.Equal(correct.Title, Assert.Single(scored).Title);
+        }
+
+        [Fact]
         public async Task AutoReplace_FallsBackAfterExclusionsAndKeepsPartialFiles()
         {
             var f = new ReplacementFixture();

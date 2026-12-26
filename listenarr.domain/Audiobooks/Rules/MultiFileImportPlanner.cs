@@ -150,7 +150,7 @@ namespace Listenarr.Domain.Audiobooks.Rules
             return preferred.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
         }
 
-        private static string ToNaturalSortKey(string value)
+        public static string ToNaturalSortKey(string value)
         {
             return string.Concat(
                 NumericChunkPattern.Matches(value).Select(match =>

@@ -19,6 +19,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using Listenarr.Application.Audiobookshelf.Contracts;
+using Listenarr.Domain.Common;
 
 namespace Listenarr.Infrastructure.Downloads.Processing
 {
@@ -229,6 +230,32 @@ namespace Listenarr.Infrastructure.Downloads.Processing
                 }
 
                 List<ImportResult> results;
+                var deluge = string.Equals(client?.Type, "deluge", StringComparison.OrdinalIgnoreCase);
+                var recovered = !string.IsNullOrWhiteSpace(download.GetMetadataString(Download.RecoveredSourceFilesMetadataKey));
+                var deferRemoval = false;
+                if (deluge && (!recovered || queueItem.ReportedFileSizes != null))
+                {
+                    try
+                    {
+                        var manifest = await DelugeImportManifest.CaptureAsync(download, queueItem, cancellationToken);
+                        if (files.Any(FileUtils.IsAudioFile))
+                        {
+                            if (DelugeImportManifest.Read(job) is { } prior && !prior.Matches(manifest))
+                            {
+                                throw new InvalidOperationException("Deluge files changed since the first import attempt.");
+                            }
+                            job.JobData[DelugeImportManifest.Key] = JsonSerializer.Serialize(manifest);
+                            await downloadProcessingJobService.UpdateJobAsync(job);
+                            deferRemoval = client!.RemoveCompletedDownloads == "remove_and_delete";
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+                    {
+                        await ScheduleRetryAsync(job, downloadProcessingJobService, historyRepository, download, audiobook,
+                            correlationId, ex.Message, cancellationToken);
+                        return;
+                    }
+                }
                 try
                 {
                     var downloadImportService = scope.ServiceProvider.GetRequiredService<IDownloadImportService>();
@@ -237,6 +264,7 @@ namespace Listenarr.Infrastructure.Downloads.Processing
                         bool.TrueString,
                         StringComparison.OrdinalIgnoreCase)
                         ? new DownloadImportOptions(ForceArchiveExtraction: true)
+                        : deferRemoval ? new DownloadImportOptions(DeferSourceRemoval: true)
                         : null;
                     results = await downloadImportService.ImportDownloadFilesAsync(
                         audiobook,

@@ -28,7 +28,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
         }
 
         public IReadOnlyList<string> BuildSearchQueries(Audiobook audiobook) =>
-            AudiobookSearchQueryPlanner.Build(audiobook);
+            AudiobookSearchQueryPlanner.BuildIndexerQueries(audiobook);
 
         public bool IsTorrentResult(SearchResult result)
         {

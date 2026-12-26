@@ -60,6 +60,9 @@ namespace Listenarr.Tests.Features.Application.Downloads.Submission
                 .WithPath(sourceRoot)
                 .Build();
 
+            if (clientType == "deluge")
+                downloadClient.RemoveCompletedDownloads = "remove_and_delete";
+
             var settings = new ApplicationSettings
             {
                 OutputPath = outputRoot,
@@ -122,7 +125,14 @@ namespace Listenarr.Tests.Features.Application.Downloads.Submission
                 .ReturnsAsync(new DownloadClientSubmissionResult($"{downloadType}-client-item-1"));
             gatewayMock
                 .Setup(g => g.GetQueueItemAsync(downloadClient, It.IsAny<Download>(), It.IsAny<QueueItem>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new QueueItem { SourceFiles = files });
+                .ReturnsAsync(new QueueItem
+                {
+                    Id = $"{downloadType}-client-item-1",
+                    Status = "completed",
+                    Progress = 100,
+                    SourceFiles = files,
+                    ReportedFileSizes = files.Select(path => new FileInfo(path).Length).ToList()
+                });
             gatewayMock
                 .Setup(g => g.GetQueueAsync(downloadClient, It.IsAny<CancellationToken>()))
                 .ReturnsAsync([
@@ -146,6 +156,7 @@ namespace Listenarr.Tests.Features.Application.Downloads.Submission
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
             _services.AddSingleton(gatewayMock.Object);
+            _services.AddSingleton<IMovedDownloadCleanupProcessor, Listenarr.Infrastructure.Downloads.Cleanup.MovedDownloadCleanupProcessor>();
 
             Init();
             await AddAuthorizedRootAsync(FileService.GetTempPath());
@@ -210,6 +221,25 @@ namespace Listenarr.Tests.Features.Application.Downloads.Submission
             // Audiobook files are created
             var importedFiles = await _audiobookFileRepository.GetByAudiobookIdAsync(audiobook.Id);
             Assert.True(importedFiles.Count >= 1, "Expected at least one imported file for single-file flow");
+            if (clientType == "deluge")
+            {
+                Assert.All(files, path => Assert.True(File.Exists(path), "Keep source until deferred cleanup"));
+                download.SetMetadata("CanBeRemoved", true);
+                await _downloadRepository.UpdateAsync(download);
+                gatewayMock.Setup(g => g.RemoveAsync(It.IsAny<DownloadClientConfiguration>(),
+                    download.GetExternalId()!, true, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+                if (isMultiFile)
+                    File.Delete(importedFiles.First().Path!);
+                await _provider.GetRequiredService<IMovedDownloadCleanupProcessor>().RunCycleAsync(default);
+                gatewayMock.Verify(g => g.RemoveAsync(It.IsAny<DownloadClientConfiguration>(),
+                    download.GetExternalId()!, true, It.IsAny<CancellationToken>()),
+                    isMultiFile ? Times.Never() : Times.Once());
+                var remaining = await _downloadRepository.GetByIdAsync(createdDownloadId);
+                if (isMultiFile)
+                    Assert.NotNull(remaining);
+                else
+                    Assert.Null(remaining);
+            }
             if (isMultiFile)
             {
                 Assert.True(importedFiles.Count >= 2, "Expected at least two imported files for multi-file flow");

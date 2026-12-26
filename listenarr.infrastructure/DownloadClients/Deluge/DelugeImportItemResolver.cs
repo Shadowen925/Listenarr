@@ -54,6 +54,7 @@ namespace Listenarr.Infrastructure.DownloadClients.Deluge
             CancellationToken ct = default)
         {
             var result = queueItem.Clone();
+            result.ReportedFileSizes = null;
             var externalId = download.GetExternalId();
             var hash = string.IsNullOrWhiteSpace(externalId) ? queueItem.Id : externalId;
 
@@ -69,11 +70,13 @@ namespace Listenarr.Infrastructure.DownloadClients.Deluge
             }
 
             result.Id = hash;
+            result.Status = "unknown";
 
             var savePath = torrent.Value.TryGetProperty("save_path", out var savePathProp) ? savePathProp.GetString() : null;
             var name = torrent.Value.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
             var state = torrent.Value.TryGetProperty("state", out var stateProp) ? stateProp.GetString() : null;
             var progress = torrent.Value.TryGetProperty("progress", out var progressProp) && progressProp.TryGetDouble(out var d) ? d : 0.0;
+            result.Progress = progress;
 
             if (!string.IsNullOrEmpty(savePath))
             {
@@ -93,6 +96,7 @@ namespace Listenarr.Infrastructure.DownloadClients.Deluge
             if (!string.IsNullOrEmpty(savePath) && torrent.Value.TryGetProperty("files", out var filesProp) && filesProp.ValueKind == JsonValueKind.Array)
             {
                 var filesList = new List<string>();
+                var sizes = new List<long>();
                 foreach (var file in filesProp.EnumerateArray())
                 {
                     if (file.TryGetProperty("path", out var pathProp) && pathProp.ValueKind == JsonValueKind.String)
@@ -100,11 +104,20 @@ namespace Listenarr.Infrastructure.DownloadClients.Deluge
                         var relPath = pathProp.GetString();
                         if (!string.IsNullOrWhiteSpace(relPath))
                         {
+                            if (Path.IsPathRooted(relPath) || relPath.Split('/', '\\').Any(part => part is ".." or "." or ""))
+                            {
+                                throw new InvalidOperationException("Deluge returned an invalid relative file path.");
+                            }
                             filesList.Add(FileUtils.CombineExternalPath(savePath, relPath));
+                            sizes.Add(file.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) ? bytes : -1);
                         }
                     }
                 }
                 result.SourceFiles = filesList;
+                if (sizes.Count == filesProp.GetArrayLength() && sizes.Count > 0)
+                {
+                    result.ReportedFileSizes = sizes;
+                }
             }
 
             return result;
@@ -125,7 +138,7 @@ namespace Listenarr.Infrastructure.DownloadClients.Deluge
                 "downloading" or "downloading metadata" => DownloadItemStatus.Downloading,
                 "error" => DownloadItemStatus.Failed,
                 "checking" => DownloadItemStatus.Checking,
-                _ => payloadComplete ? DownloadItemStatus.Completed : DownloadItemStatus.Unknown
+                _ => DownloadItemStatus.Unknown
             };
         }
 

@@ -220,6 +220,9 @@ namespace Listenarr.Tests.Features.Infrastructure.DownloadClients.Deluge
             Assert.Equal(hash, item.Id);
             Assert.Equal(expectedStatus, item.Status);
             Assert.Equal("/downloads/Book.m4b", item.ContentPath);
+            Assert.Equal(progress, item.Progress);
+            Assert.Equal(["/downloads/Book.m4b"], item.SourceFiles);
+            Assert.Equal([100L], item.ReportedFileSizes);
         }
 
         [Fact]
@@ -520,6 +523,7 @@ namespace Listenarr.Tests.Features.Infrastructure.DownloadClients.Deluge
                 "torrents": {
                   "ABCDEF1234567890": {
                     "name": "Book.m4b",
+                    "files": [{"path":"Book.m4b","size":100}],
                     "total_size": 100,
                     "total_done": {{(long)Math.Round(progress)}},
                     "progress": {{progress.ToString(System.Globalization.CultureInfo.InvariantCulture)}},

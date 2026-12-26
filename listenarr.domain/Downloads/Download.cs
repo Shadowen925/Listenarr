@@ -403,6 +403,10 @@ namespace Listenarr.Domain.Downloads
         [JsonIgnore]
         public List<string>? SourceFiles { get; set; }
 
+        // Matches SourceFiles in client order, before the gateway translates the paths.
+        [JsonIgnore]
+        public List<long>? ReportedFileSizes { get; set; }
+
         /// <summary>
         /// The time when the download was detected as complete.
         /// Used for stability window validation before import.

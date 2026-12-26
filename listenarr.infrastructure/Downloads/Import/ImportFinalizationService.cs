@@ -121,6 +121,23 @@ namespace Listenarr.Infrastructure.Downloads.Import
             await db.SaveChangesAsync(ct);
         }
 
+        internal async Task VerifyDelugeCleanupAsync(DownloadProcessingJob job, Download download,
+            QueueItem item, CancellationToken ct)
+        {
+            if (job.DownloadId != download.Id || job.Status != ProcessingJobStatus.Completed
+                || !job.HasCheckpoint("ImportCommitted") || DelugeImportManifest.Read(job) is not { } manifest)
+            {
+                throw new InvalidOperationException("No committed Deluge file manifest.");
+            }
+            var current = await DelugeImportManifest.CaptureAsync(download, item, ct);
+            if (!manifest.Matches(current))
+            {
+                throw new InvalidOperationException("The current torrent files differ from the imported files.");
+            }
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            await VerifyImportedAudioOutputsAsync(db, job, download, manifest.Book, ct);
+        }
+
         private async Task VerifyImportedAudioOutputsAsync(
             ListenArrDbContext db,
             DownloadProcessingJob job,
@@ -199,6 +216,26 @@ namespace Listenarr.Infrastructure.Downloads.Import
                 .Where(file => file.AudiobookId == audiobookId)
                 .ToListAsync(cancellationToken);
 
+            var manifest = DelugeImportManifest.Read(job);
+            var hashes = new List<string>();
+            if (manifest != null && (manifest.Book != audiobookId || manifest.Client != download.DownloadClientId
+                || !string.Equals(manifest.Torrent, download.GetExternalId(), StringComparison.OrdinalIgnoreCase)
+                || manifest.Files.Any(f => FileSystemPathIdentity.IsSameOrInside(f.Path, canonicalRoot, semantics))))
+            {
+                throw new InvalidOperationException("The Deluge import has an inconsistent identity or overlaps the library.");
+            }
+
+            // Resolve once per registered track, rather than once per output/track pair.
+            var identities = new List<(AudiobookFile File, AudiobookFilePathIdentity Identity)>();
+            foreach (var file in registeredFiles)
+            {
+                if (file.PathIdentityState == PathIdentityState.Conflict || string.IsNullOrWhiteSpace(file.Path))
+                    continue;
+                var identity = await pathIdentityResolver.ResolveAsync(audiobook, file.Path, cancellationToken);
+                if (identity.State == PathIdentityState.Valid)
+                    identities.Add((file, identity));
+            }
+
             foreach (var output in outputs)
             {
                 if (string.IsNullOrWhiteSpace(output.Path)
@@ -252,20 +289,9 @@ namespace Listenarr.Infrastructure.Downloads.Import
                 }
 
                 var matchingFiles = new List<(AudiobookFile File, AudiobookFilePathIdentity Identity)>();
-                foreach (var file in registeredFiles)
+                foreach (var (file, identity) in identities)
                 {
-                    if (file.PathIdentityState == PathIdentityState.Conflict
-                        || string.IsNullOrWhiteSpace(file.Path))
-                    {
-                        continue;
-                    }
-
-                    var identity = await pathIdentityResolver.ResolveAsync(
-                        audiobook,
-                        file.Path,
-                        cancellationToken);
-                    if (identity.State == PathIdentityState.Valid
-                        && FileSystemPathIdentity.AreEquivalent(
+                    if (FileSystemPathIdentity.AreEquivalent(
                             canonicalPath,
                             identity.CanonicalPath,
                             new FileSystemPathSemantics(
@@ -316,6 +342,14 @@ namespace Listenarr.Infrastructure.Downloads.Import
                         throw new InvalidOperationException(
                             $"Imported audio output {output.Path} is empty, unreadable, or changed after registration.");
                     }
+                    if (manifest != null)
+                    {
+                        stream.Position = 0;
+                        hashes.Add(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(
+                            stream, cancellationToken)));
+                        if (!registrationLease.MatchesCurrentPublication())
+                            throw new InvalidOperationException("Library file changed during import verification.");
+                    }
                 }
                 catch (IOException exception)
                 {
@@ -330,6 +364,9 @@ namespace Listenarr.Infrastructure.Downloads.Import
                         exception);
                 }
             }
+
+            if (manifest != null && !manifest.MatchesAudio(hashes))
+                throw new InvalidOperationException("Library files do not match all Deluge audio tracks. Keeping the download.");
 
             var verifiedOutputPaths = canonicalOutputs.ToList();
             var openJournals = await db.FileMutationJournals

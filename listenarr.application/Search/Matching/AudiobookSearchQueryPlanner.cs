@@ -21,6 +21,54 @@ namespace Listenarr.Application.Search.Matching
     {
         public const int DefaultMaxQueries = 10;
 
+        public static IReadOnlyList<string> BuildIndexerQueries(Audiobook audiobook, bool recovery = false)
+        {
+            ArgumentNullException.ThrowIfNull(audiobook);
+            var title = Clean(audiobook.Title);
+            var core = GetCoreTitle(title);
+            var author = Clean(audiobook.Authors?.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)));
+            var queries = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            Add(queries, seen, title, author);
+            if (core != null)
+            {
+                if (!recovery)
+                {
+                    Add(queries, seen, core, author);
+                }
+                // Some feeds require literal apostrophes, others join possessives into one word.
+                var joined = core.Replace('’', '\'').Replace('‘', '\'');
+                Add(queries, seen, joined);
+                Add(queries, seen, joined.Replace("'", ""));
+
+                // A short query can find a release whose filename inserts a series or track number.
+                // The full library metadata still determines whether the result is acceptable.
+                var surname = GetLastName(author);
+                var keyword = NormalizePunctuation(StripLeadingArticle(joined))?
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(word => word.Length >= 4 && word.Any(char.IsLetter))
+                    // Prefer the later word on a tie, e.g. Quest over Fools.
+                    .Reverse()
+                    .OrderByDescending(word => word.Length)
+                    .FirstOrDefault();
+                if (surname != null && keyword != null)
+                {
+                    Add(queries, seen, surname, keyword);
+                }
+            }
+
+            Add(queries, seen, audiobook.Asin);
+            if (!recovery)
+            {
+                foreach (var query in Build(audiobook))
+                {
+                    Add(queries, seen, query);
+                }
+            }
+            return queries.Take(recovery ? 5 : DefaultMaxQueries).ToArray();
+        }
+
         public static IReadOnlyList<string> Build(Audiobook audiobook, int maxQueries = DefaultMaxQueries)
         {
             ArgumentNullException.ThrowIfNull(audiobook);

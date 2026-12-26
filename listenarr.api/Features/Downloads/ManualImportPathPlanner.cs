@@ -178,6 +178,7 @@ public sealed class ManualImportPathPlanner
                     }
 
                     item.SequenceNumberHint = plan.SequenceNumber;
+                    item.PartCountHint = plans.Count;
                     item.DiskNumberHint = diskNumbersForNaming.TryGetValue(plan.FullPath, out var diskNumber) ? diskNumber : plan.DiskNumberHint;
                     item.ChapterNumberHint = chapterNumbersForNaming.TryGetValue(plan.FullPath, out var chapterNumber) ? chapterNumber : plan.ChapterNumberHint;
                     return item;
@@ -287,6 +288,7 @@ public sealed class ManualImportPathPlanner
         variables["Title"] = !string.IsNullOrWhiteSpace(titleFull) ? titleFull : "Unknown Title";
 
         if (!string.IsNullOrWhiteSpace(audiobook.Series)) variables["Series"] = audiobook.Series;
+        if (!string.IsNullOrWhiteSpace(audiobook.SeriesNumber)) variables["SeriesNumber"] = audiobook.SeriesNumber;
         if (!string.IsNullOrWhiteSpace(audiobook.PublishYear)) variables["Year"] = audiobook.PublishYear;
 
         var effectiveDiskNumber = item.DiskNumberHint
@@ -296,6 +298,8 @@ public sealed class ManualImportPathPlanner
 
         if (isMultiFile)
         {
+            if (item.SequenceNumberHint is > 0) variables["PartNumber"] = item.SequenceNumberHint.Value;
+            if (item.PartCountHint is > 0) variables["PartCount"] = item.PartCountHint.Value;
             effectiveDiskNumber ??= effectiveChapterNumber;
             effectiveChapterNumber ??= effectiveDiskNumber;
         }

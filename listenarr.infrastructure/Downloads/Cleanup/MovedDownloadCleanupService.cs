@@ -174,6 +174,27 @@ namespace Listenarr.Infrastructure.Downloads.Cleanup
                     }
 
                     var deleteFiles = removalPolicy == "remove_and_delete";
+                    var deluge = string.Equals(clientConfig.Type, "deluge", StringComparison.OrdinalIgnoreCase);
+                    if (deluge && deleteFiles && proof.AllowsDestructiveCleanup)
+                    {
+                        try
+                        {
+                            if (!hasCanBeRemoved || proof.Job == null || DelugeImportManifest.Read(proof.Job) == null)
+                                throw new InvalidOperationException("No verified Deluge manifest or explicit client removal permission.");
+
+                            var item = await scope.ServiceProvider.GetRequiredService<IDownloadItemService>()
+                                .GetImportItemAsync(download, cancellationToken);
+                            var verifier = scope.ServiceProvider.GetRequiredService<IImportFinalizationService>()
+                                as ImportFinalizationService ?? throw new InvalidOperationException("Import verifier unavailable.");
+                            await verifier.VerifyDelugeCleanupAsync(proof.Job, download, item, cancellationToken);
+                        }
+                        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException or StackOverflowException))
+                        {
+                            await RecordConfigurationIssueAsync(download, downloadRepository, "deluge-verification",
+                                "Deluge cleanup deferred. " + (ex is InvalidOperationException ? ex.Message : "Unable to verify the torrent and library files."));
+                            continue;
+                        }
+                    }
                     if (deleteFiles && !proof.AllowsDestructiveCleanup)
                     {
                         var reason = proof.Kind == ImportProofKind.LegacyMovedState
@@ -240,10 +261,10 @@ namespace Listenarr.Infrastructure.Downloads.Cleanup
                     // If the primary client did not remove a torrent, try other enabled torrent
                     // clients by hash. This keeps cleanup resilient to older records assigned to
                     // the wrong DownloadClientId.
-                    if (!removed && !string.IsNullOrEmpty(torrentHash))
+                    if (!removed && !deluge && !string.IsNullOrEmpty(torrentHash))
                     {
                         var torrentClientTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                            { "qbittorrent", "transmission", "deluge" };
+                            { "qbittorrent", "transmission" };
                         var otherTorrentClients = allEnabledClients
                             .Where(c => torrentClientTypes.Contains(c.Type ?? "") &&
                                         c.Id != download.DownloadClientId)

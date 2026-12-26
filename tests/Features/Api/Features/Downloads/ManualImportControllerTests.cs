@@ -113,6 +113,38 @@ namespace Listenarr.Tests.Features.Api.Features.Downloads
             Assert.Equal(customBasePath, plan.AudiobookBasePath);
         }
 
+        [Fact]
+        public async Task ManualImport_UsesSeriesAndPaddedPartCountsPerBook()
+        {
+            var root = CreateTempDirectory("manual-parts");
+            var book = new Audiobook { Id = 1, Title = "Forest Mage", Series = "Soldier Son Trilogy", SeriesNumber = "2", Authors = ["Robin Hobb"] };
+            var settings = new ApplicationSettings
+            {
+                OutputPath = root,
+                FolderNamingPattern = "{Author}/{Title}",
+                MultiFileNamingPattern = "{Series}{ - SeriesBook:00}{ - Title} - Part({PartNumber:smart}-{PartCount:smart})"
+            };
+            var items = Enumerable.Range(1, 468).Select(i => new ManualImportItemDto
+            {
+                FullPath = Path.Join(root, $"Forest Mage {i:000} of 468.mp3"),
+                MatchedAudiobookId = 1
+            }).Reverse().ToList();
+            items.Add(new ManualImportItemDto { FullPath = Path.Join(root, "Other.mp3"), MatchedAudiobookId = 2 });
+            var ordered = ManualImportPathPlanner.BuildOrderedItems(items, StringComparer.Ordinal);
+            var planner = new ManualImportPathPlanner(new FileNamingService(
+                Mock.Of<IConfigurationService>(), NullLogger<FileNamingService>.Instance));
+            foreach (var number in new[] { 1, 10, 100, 468 })
+            {
+                var item = ordered[number - 1];
+                Assert.EndsWith($"{number:000} of 468.mp3", item.FullPath);
+                var plan = await planner.GeneratePathAsync(book, book.CreateBasicAudioMetadata(), item,
+                    root, [], settings, new FileSystemPathSemantics(FileSystemPathSyntax.Windows,
+                        FileSystemCaseSensitivity.Insensitive), isMultiFile: true);
+                Assert.Equal($"Soldier Son Trilogy - Book 02 - Forest Mage - Part({number:000}-468).mp3",
+                    Path.GetFileName(plan.DestinationPath));
+            }
+        }
+
         private FileMover CreateMarkerlessFileMover()
         {
             var options = new DbContextOptionsBuilder<ListenArrDbContext>()
