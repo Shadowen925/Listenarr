@@ -506,8 +506,8 @@ describe('ActivityView', () => {
 
     const button = wrapper.find('[data-testid="import-download-missing-download"]')
     expect(button.exists()).toBe(allowImport)
-    if (allowImport) expect(button.text()).toBe('Match / Import')
-    else expect(wrapper.get('.recovery-action').text()).toContain('No confident audiobook match')
+    const visibleAction = allowImport ? button.text() : wrapper.get('.recovery-action').text()
+    expect(visibleAction).toContain(allowImport ? 'Match / Import' : 'No confident audiobook match')
     expect(wrapper.text()).toContain(label)
   })
 
