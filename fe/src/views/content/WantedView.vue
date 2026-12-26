@@ -196,6 +196,7 @@
 </template>
 
 <script setup lang="ts">
+import { recoveryAction } from '@/utils/downloadRecovery'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useLibraryStore } from '@/stores/library'
 import { displayPercent } from '@/utils/progress'
@@ -411,7 +412,8 @@ function getActiveDownload(item: Audiobook): Download | undefined {
 }
 
 function getStatusClass(item: Audiobook): string {
-  if (getActiveDownload(item)?.metadata?.['Recovery.State'] === 'RecoveryPending') {
+  const recovery = getActiveDownload(item)?.metadata?.['Recovery.State']
+  if (recoveryAction(recovery) || recovery === 'RecoveryPending') {
     return 'failed'
   }
   if (hasActiveDownload(item)) {
@@ -429,6 +431,8 @@ function getStatusClass(item: Audiobook): string {
 function getStatusText(item: Audiobook): string {
   const download = getActiveDownload(item)
   if (download) {
+    const action = recoveryAction(download.metadata?.['Recovery.State'])
+    if (action) return action
     if (download.metadata?.['Recovery.State'] === 'RecoveryPending') {
       return 'Recovery pending'
     }

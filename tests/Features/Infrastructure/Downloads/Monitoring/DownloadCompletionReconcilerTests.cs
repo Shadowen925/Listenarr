@@ -76,9 +76,10 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
         }
 
         [Theory]
-        [InlineData(99)]
-        [InlineData(100)]
-        public async Task ReconcileAsync_DelugeRequiresCompleteTransferBeforeMetadataRecovery(int downloaded)
+        [InlineData(0, 0)]
+        [InlineData(99, 100)]
+        [InlineData(100, 100)]
+        public async Task ReconcileAsync_DelugeRequiresCompleteTransferBeforeMetadataRecovery(int downloaded, int total)
         {
             var root = CreateTemporaryDirectory();
             try
@@ -113,7 +114,7 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
                     Title = audiobook.Title!,
                     Status = DownloadStatus.Downloading,
                     DownloadClientId = client.Id,
-                    TotalSize = 100,
+                    TotalSize = total,
                     DownloadedSize = downloaded
                 };
                 download.SetMetadata("ClientState", "downloading");
@@ -124,14 +125,14 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Monitoring
                 };
 
                 Assert.Empty(await reconciler.ReconcileAsync(client, [download], settings, CancellationToken.None));
-                Assert.Equal("RecoveryPending", download.GetMetadataString("Recovery.State"));
+                Assert.Equal(total == 0 || downloaded < total ? "RecheckRequired" : "RecoveryPending", download.GetMetadataString("Recovery.State"));
 
                 timeProvider.Advance(TimeSpan.FromSeconds(60));
                 var recovered = await reconciler.ReconcileAsync(client, [download], settings, CancellationToken.None);
 
                 Assert.Equal("tracked-dune-missing-torrent", download.Id);
                 Assert.Equal("MissingFromClient", download.GetMetadataString("Recovery.ClientPresence"));
-                if (downloaded < download.TotalSize)
+                if (total == 0 || downloaded < download.TotalSize)
                 {
                     Assert.Empty(recovered);
                     Assert.Equal(DownloadStatus.Downloading, download.Status);

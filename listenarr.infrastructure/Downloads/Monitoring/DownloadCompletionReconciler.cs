@@ -100,7 +100,9 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                 cancellationToken.ThrowIfCancellationRequested();
                 if (audiobook == null || HasConflictingAsin(download, audiobook))
                 {
-                    SetRecovery(download, "RecoveryPending", "The tracked audiobook identity could not be verified.");
+                    SetRecovery(download, "IdentityUnverified", audiobook == null
+                        ? "The linked audiobook is missing from the library. Check the book link before importing."
+                        : "The tracked ASIN conflicts with the library book. Check the edition before importing.");
                     continue;
                 }
 
@@ -108,12 +110,12 @@ namespace Listenarr.Infrastructure.Downloads.Monitoring
                 // readable tags cannot prove that the final pieces arrived.
                 if (string.Equals(client.Type, DownloadClientTypes.Deluge, StringComparison.OrdinalIgnoreCase)
                     && download.Status is DownloadStatus.Queued or DownloadStatus.Downloading
-                    && download.TotalSize > download.DownloadedSize
+                    && (download.TotalSize <= 0 || download.TotalSize > download.DownloadedSize)
                     && download.GetMetadataString("ClientState")?.Trim().ToLowerInvariant()
                         is not ("completed" or "success" or "seeding" or "finished"))
                 {
-                    SetRecovery(download, "RecoveryPending",
-                        "Deluge last reported an incomplete torrent. Restore it in Deluge and force a recheck before importing.");
+                    SetRecovery(download, "RecheckRequired",
+                        "Deluge did not confirm a complete torrent. Restore it in Deluge and force a recheck before importing.");
                     continue;
                 }
 

@@ -137,6 +137,10 @@ describe('WantedView image recache behavior', () => {
     expect(vm.getStatusText({ id: 101 })).toBe('Downloading (99%)')
     tracked.metadata = { 'Recovery.State': 'RecoveryPending' }
     expect(vm.getStatusText({ id: 101 })).toBe('Recovery pending')
+    tracked.metadata = { 'Recovery.State': 'RecheckRequired' }
+    expect(vm.getStatusText({ id: 101 })).toBe('Recheck required')
+    tracked.metadata = { 'Recovery.State': 'IdentityUnverified' }
+    expect(vm.getStatusText({ id: 101 })).toBe('Check book link')
   })
 
   it('renders the full wanted list without virtualization on mobile', async () => {

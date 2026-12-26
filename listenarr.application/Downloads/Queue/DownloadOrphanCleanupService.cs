@@ -87,7 +87,7 @@ namespace Listenarr.Application.Downloads.Queue
             foreach (var candidate in cleanupCandidates)
             {
                 var download = candidate.Download;
-                if (download.GetMetadataString("Recovery.State") == "RecoveryPending")
+                if (download.GetMetadataString("Recovery.State") is "RecoveryPending" or "RecheckRequired" or "IdentityUnverified")
                 {
                     // The reconciler already has a more specific diagnosis for this item.
                     continue;

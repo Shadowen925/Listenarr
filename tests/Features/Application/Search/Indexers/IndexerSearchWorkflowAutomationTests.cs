@@ -7,15 +7,17 @@ namespace Listenarr.Tests.Features.Application.Search.Indexers;
 [Trait("Category", "Application")]
 public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
 {
-    [Fact]
-    public async Task SearchIndexersAsync_AutomaticSearchWithoutConfiguredIndexers_ReturnsNoSyntheticReleases()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SearchIndexersAsync_WithoutConfiguredIndexers_ReturnsNoSyntheticReleases(bool automatic)
     {
         var repository = new Mock<IIndexerRepository>();
-        repository.Setup(value => value.GetEnabledAsync(true, It.IsAny<CancellationToken>()))
+        repository.Setup(value => value.GetEnabledAsync(automatic, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
         var workflow = CreateWorkflow(repository.Object, []);
 
-        var results = await workflow.SearchIndexersAsync("Book", isAutomaticSearch: true);
+        var results = await workflow.SearchIndexersAsync("Book", isAutomaticSearch: automatic);
 
         Assert.Empty(results);
     }

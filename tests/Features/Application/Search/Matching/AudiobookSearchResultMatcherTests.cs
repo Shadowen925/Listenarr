@@ -78,6 +78,17 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
             Assert.False(AudiobookSearchResultMatcher.MatchesIdentity(book, result));
         }
 
+        [Theory]
+        [InlineData("Golden Fool (Read by Nick Taylor)", false)]
+        [InlineData("Golden Fool [Narrated by James Langton]", true)]
+        [InlineData("Golden Fool", true)]
+        public void AutomaticSelection_ChecksTitleNarrationCredits(string title, bool accepted)
+        {
+            var book = new Audiobook { Title = "Golden Fool", Narrators = ["James Langton"] };
+            var result = new SearchResult { Title = title, Narrator = "Unknown" };
+            Assert.Equal(accepted, AudiobookSearchResultMatcher.EvaluateAutomatic(book, result).IsAccepted);
+        }
+
         [Fact]
         public void RankEligible_PrefersRequestedNarrationThenUnspecifiedAndSkipsRejected()
         {
@@ -93,7 +104,8 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
             var healthier = Score("James Langton", 70, 10);
             var rejected = Score("James Langton", 100, 30);
             rejected.RejectionReasons.Add("Blocked");
-            Assert.Equal([healthier, match, unknown, other],
+            Assert.True(AudiobookSearchResultMatcher.EvaluateIdentity(book, other.SearchResult).IsAccepted);
+            Assert.Equal([healthier, match, unknown],
                 AudiobookSearchResultMatcher.RankEligible(book, [other, unknown, match, rejected, healthier]));
         }
 

@@ -708,8 +708,12 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
         Assert.True(fixture.Diagnostics.Single().ResultsReturned > 0);
     }
 
-    [Fact]
-    public async Task SearchAudiobookAsync_SkipsTimedOutIndexerOnFallbackQueries()
+    [Theory]
+    [InlineData("IndexerTimeout")]
+    [InlineData("HTTP 429")]
+    [InlineData("HTTP 503")]
+    [InlineData("HTTP 403")]
+    public async Task SearchAudiobookAsync_SkipsUnavailableIndexerOnFallbackQueries(string reason)
     {
         using var fixture = new Fixture([], useAutomaticIndexerSearch: true);
         fixture.Audiobook.Authors = ["Test Author"];
@@ -725,7 +729,7 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
                 };
                 if (exclusions.Count == 1)
                 {
-                    outcomes.Add(new(query, "Offline", "Failed", 0, "IndexerTimeout", 7));
+                    outcomes.Add(new(query, "Offline", "Failed", 0, reason, 7));
                 }
                 return new AutomaticIndexerSearchResponse([], outcomes);
             });

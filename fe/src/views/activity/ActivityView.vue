@@ -312,6 +312,12 @@
               </details>
             </div>
           </div>
+          <p
+            v-if="recoveryAction(item.recoveryState) && item.recoveryReason"
+            class="recovery-action"
+          >
+            {{ item.recoveryReason }}
+          </p>
           <div class="activity-progress-row">
             <ProgressBar
               v-if="activityProgress(item) !== null"
@@ -578,6 +584,7 @@
 </template>
 
 <script setup lang="ts">
+import { recoveryAction } from '@/utils/downloadRecovery'
 import { ref, computed, onMounted, onUnmounted, unref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { formatApiDateTime } from '@/utils/dateTime'
@@ -1277,12 +1284,14 @@ const attentionActivityCount = computed(
     allActivityItems.value.filter(
       (item) =>
         ['failed', 'importblocked'].includes(item.status.toLowerCase()) ||
+        recoveryAction(item.recoveryState) ||
         ['ImportFailed', 'NeedsAttention', 'RecoveryPending'].includes(item.recoveryState ?? '') ||
         item.stallState === 'Stalled',
     ).length,
 )
 
 const activityProgress = (item: QueueItem): number | null => {
+  if (recoveryAction(item.recoveryState)) return null
   const status = item.status.toLowerCase()
   if (
     item.downloadClientType === 'move' ||
@@ -1591,6 +1600,7 @@ const isDdlItem = (item: QueueItem): boolean =>
   (item.downloadClientType || '').toString().toUpperCase() === 'DDL'
 
 const canImportCompletedExternal = (item: QueueItem): boolean =>
+  !recoveryAction(item.recoveryState) &&
   showCompletedExternalDownloads.value &&
   item.status === 'completed' &&
   !isDdlItem(item) &&
@@ -1787,6 +1797,8 @@ const formatDuration = (from?: string | null): string => {
 const displayStatus = (item: QueueItem): string => {
   if (item.activityStage === 'Import Failed') return 'Import Failed'
   if (item.recoveryState === 'ImportFailed') return 'Import Failed'
+  const action = recoveryAction(item.recoveryState)
+  if (action) return action
   if (item.recoveryState === 'RecoveryPending') return 'Recovery Pending'
   if (item.recoveryState === 'ImportPending') return 'Import Pending'
   if (item.recoveryState === 'MissingFromClient') return 'Missing from client'
@@ -2208,6 +2220,11 @@ a.activity-title:hover {
   align-items: center;
   justify-content: flex-end;
   gap: 0.45rem;
+}
+
+.recovery-action {
+  margin: 0.65rem 0 0;
+  overflow-wrap: anywhere;
 }
 
 .activity-progress-row {

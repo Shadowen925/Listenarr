@@ -205,9 +205,7 @@ namespace Listenarr.Application.Search.Matching
                 return false;
             }
 
-            var candidate = Tokenize(string.IsNullOrWhiteSpace(result.Narrator)
-                ? string.Join(" ", result.Title, result.Description)
-                : result.Narrator);
+            var candidate = Tokenize(CreditedNarrator(result) ?? string.Join(" ", result.Title, result.Description));
             return expectedNarrators.Any(expected => expected.All(candidate.Contains));
         }
 

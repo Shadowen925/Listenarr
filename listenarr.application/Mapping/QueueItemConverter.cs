@@ -10,7 +10,7 @@ namespace Listenarr.Application.Mapping
             download.Metadata["Stall.Observed"] = true;
             download.Metadata.Remove("Recovery.ClientPresence");
             download.Metadata.Remove("Recovery.Stability");
-            if (download.GetMetadataString("Recovery.State") is "RecoveryPending" or "MissingFromClient"
+            if (download.GetMetadataString("Recovery.State") is "RecoveryPending" or "MissingFromClient" or "RecheckRequired" or "IdentityUnverified"
                 || (download.GetMetadataString("Recovery.State") == "NeedsAttention"
                     && download.Status is DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.Paused))
             {

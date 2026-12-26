@@ -7,11 +7,14 @@ namespace Listenarr.Tests.Features.Application.Mapping
     [Trait("Category", "QueueItemConverter")]
     public class QueueItemConverterTests : BaseTests
     {
-        [Fact]
-        public void DelugeRecheckClearsMissingStateAndWaitsForTerminalStatus()
+        [Theory]
+        [InlineData("RecoveryPending")]
+        [InlineData("RecheckRequired")]
+        [InlineData("IdentityUnverified")]
+        public void DelugeRecheckClearsMissingStateAndWaitsForTerminalStatus(string previousState)
         {
             var download = new Download { Status = DownloadStatus.Downloading };
-            download.SetMetadata("Recovery.State", "RecoveryPending");
+            download.SetMetadata("Recovery.State", previousState);
             download.SetMetadata("Recovery.ClientPresence", "MissingFromClient");
             download.SetMetadata("Recovery.Reason", "Check files");
             var item = new QueueItem

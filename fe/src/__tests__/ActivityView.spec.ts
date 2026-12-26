@@ -465,7 +465,11 @@ describe('ActivityView', () => {
     )
   })
 
-  it('offers manual matching for recovered downloads that need attention', async () => {
+  it.each([
+    ['NeedsAttention', 'Needs attention', true],
+    ['RecheckRequired', 'Recheck required', false],
+    ['IdentityUnverified', 'Check book link', false],
+  ] as const)('offers safe recovery actions for %s', async (state, label, allowImport) => {
     mockSignalR()
     mockApi({
       getQueue: vi.fn(async () => ({
@@ -484,7 +488,7 @@ describe('ActivityView', () => {
             canPause: false,
             canRemove: true,
             localPath: 'C:\\downloads\\B000R34YKC',
-            recoveryState: 'NeedsAttention',
+            recoveryState: state,
             recoveryReason: 'No confident audiobook match was found.',
           },
         ],
@@ -500,10 +504,11 @@ describe('ActivityView', () => {
 
     const wrapper = await mountActivityView()
 
-    expect(wrapper.get('[data-testid="import-download-missing-download"]').text()).toBe(
-      'Match / Import',
-    )
-    expect(wrapper.text()).toContain('Needs attention')
+    const button = wrapper.find('[data-testid="import-download-missing-download"]')
+    expect(button.exists()).toBe(allowImport)
+    if (allowImport) expect(button.text()).toBe('Match / Import')
+    else expect(wrapper.get('.recovery-action').text()).toContain('No confident audiobook match')
+    expect(wrapper.text()).toContain(label)
   })
 
   it('filters the unified activity list by text', async () => {
