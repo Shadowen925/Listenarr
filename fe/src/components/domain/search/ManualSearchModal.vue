@@ -35,16 +35,23 @@
         <section v-if="searchCompleted" class="search-diagnostics" aria-live="polite">
           <h3>Search diagnostics</h3>
           <p>
-            Query: <code>{{ diagnosticQuery }}</code> · {{ searchedIndexers }} of
-            {{ totalIndexers }} indexers completed · {{ results.length }} releases found ·
+            Planned queries: <code>{{ diagnosticQuery }}</code> · {{ successfulIndexers }} of
+            {{ totalIndexers }} indexers succeeded · {{ results.length }} releases found ·
             {{ rejectedResultCount }} rejected by the quality profile
           </p>
           <ul v-if="indexerDiagnostics.length">
             <li v-for="indexer in indexerDiagnostics" :key="indexer.name">
               <strong>{{ indexer.name }}:</strong>
-              <span v-if="indexer.status === 'failed'">request failed</span>
+              <span v-if="indexer.status !== 'completed'"
+                >{{ indexer.status === 'partial' ? 'incomplete - ' : ''
+                }}{{ indexer.reason || 'request failed' }}</span
+              >
               <span v-else-if="indexer.resultCount === 0">no releases found</span>
               <span v-else>{{ indexer.resultCount }} release(s) found</span>
+              <span v-if="indexer.retryAt">
+                - retry after {{ new Date(indexer.retryAt).toLocaleTimeString() }}</span
+              >
+              <span v-if="indexer.route"> ({{ indexer.route }})</span>
             </li>
           </ul>
           <button class="btn btn-secondary btn-sm" type="button" @click="exportSearchDiagnostics">
@@ -428,9 +435,20 @@ const searchCompleted = ref(false)
 const searchError = ref('')
 const diagnosticQuery = ref('')
 const diagnosticStartedAt = ref<string | null>(null)
-const indexerDiagnostics = ref<
-  Array<{ name: string; status: 'completed' | 'failed'; resultCount: number }>
->([])
+const diagnosticCompletedAt = ref<string | null>(null)
+interface IndexerDiagnostic {
+  name: string
+  status: 'completed' | 'failed' | 'partial'
+  resultCount: number
+  queries: string[]
+  reason?: string
+  retryAt?: string
+  route?: string
+}
+const indexerDiagnostics = ref<IndexerDiagnostic[]>([])
+const successfulIndexers = computed(
+  () => indexerDiagnostics.value.filter((x) => x.status === 'completed').length,
+)
 const rejectedResultCount = computed(
   () => [...qualityScores.value.values()].filter((score) => score.isRejected).length,
 )
@@ -599,6 +617,7 @@ async function search() {
   searchError.value = ''
   indexerDiagnostics.value = []
   qualityScores.value.clear()
+  diagnosticCompletedAt.value = null
   diagnosticStartedAt.value = new Date().toISOString()
 
   try {
@@ -616,6 +635,8 @@ async function search() {
     // Search each indexer individually to show progress
     const allResults: SearchResult[] = []
     const searchPromises = enabledIndexers.map(async (indexer) => {
+      const queries: string[] = []
+      let anySucceeded = false
       try {
         // Map MyAnonamouse indexer options (if present on the indexer) to searchByApi opts so backend can apply them
 
@@ -647,31 +668,25 @@ async function search() {
 
         const indexerResultsRaw: unknown[] = []
         const seenRaw = new Set<string>()
-        let lastError: unknown = null
-        let anySucceeded = false
         for (const variant of queryVariants) {
-          try {
-            const batch = await apiService.searchByApi(
-              indexer.id.toString(),
-              variant,
-              undefined,
-              opts,
-            )
-            anySucceeded = true
-            for (const item of batch as unknown[]) {
-              const dto = item as Record<string, unknown>
-              const key = String(dto.guid ?? dto.downloadUrl ?? dto.id ?? dto.title ?? '')
-              if (key && seenRaw.has(key)) continue
-              if (key) seenRaw.add(key)
-              indexerResultsRaw.push(item)
-            }
-            // Variants are ordered broad-to-narrow; stop once one finds releases to spare the indexer.
-            if (indexerResultsRaw.length > 0) break
-          } catch (variantError) {
-            lastError = variantError
+          queries.push(variant)
+          const batch = await apiService.searchByApi(
+            indexer.id.toString(),
+            variant,
+            undefined,
+            opts,
+          )
+          anySucceeded = true
+          for (const item of batch as unknown[]) {
+            const dto = item as Record<string, unknown>
+            const key = String(dto.guid ?? dto.downloadUrl ?? dto.id ?? dto.title ?? '')
+            if (key && seenRaw.has(key)) continue
+            if (key) seenRaw.add(key)
+            indexerResultsRaw.push(item)
           }
+          // Stop once a variant finds releases to spare the indexer.
+          if (indexerResultsRaw.length > 0) break
         }
-        if (!anySucceeded && lastError) throw lastError
 
         // Normalize Prowlarr-like IndexerResultDto into local SearchResult shape for the UI
         let normalized: SearchResult[] = []
@@ -721,7 +736,7 @@ async function search() {
             downloadReference: String(dto.downloadReference ?? ''),
             quality: undefined,
             indexerId: String(dto.indexerId ?? indexer.id),
-            indexerImplementation: String(dto.indexer ?? indexer.name),
+            indexerImplementation: String(dto.indexerImplementation ?? dto.indexer ?? indexer.name),
             resultUrl: String(dto.infoUrl ?? dto.guid ?? ''),
             description: undefined,
             publisher: undefined,
@@ -766,15 +781,44 @@ async function search() {
           name: indexer.name,
           status: 'completed',
           resultCount: normalized.length,
+          queries,
+          route: normalized.some((r) => r.indexerImplementation === 'AudioBookBayDirect')
+            ? 'Direct'
+            : normalized.length && /\/indexers\/audiobookbay\/results\/torznab/i.test(indexer.url)
+              ? 'Jackett'
+              : undefined,
         })
         searchedIndexers.value++
       } catch (error) {
         logger.warn(`Failed to search indexer ${indexer.name}:`, error)
-        indexerDiagnostics.value.push({
+        const status = (error as { status?: number })?.status
+        const diagnostic: IndexerDiagnostic = {
           name: indexer.name,
-          status: 'failed',
+          status: anySucceeded ? 'partial' : 'failed',
           resultCount: 0,
-        })
+          queries,
+          reason: status ? 'HTTP ' + status : 'request failed',
+        }
+        if (status === 503) {
+          try {
+            const health = (await apiService.getIndexerHealth()).find(
+              (x) => x.indexerId === indexer.id,
+            )
+            if (health?.consecutiveFailures) {
+              const messages: Record<string, string> = {
+                IndexerTimeout: 'indexer timed out',
+                UnsupportedIndexerImplementation: 'unsupported indexer configuration',
+                InvalidIndexerResponse: 'invalid indexer response',
+              }
+              diagnostic.reason = messages[health.lastFailure || ''] ?? 'indexer unavailable'
+              if (health.retryAt && Date.parse(health.retryAt) > Date.now())
+                diagnostic.retryAt = health.retryAt
+            }
+          } catch {
+            // Keep the original status if the optional health lookup is unavailable.
+          }
+        }
+        indexerDiagnostics.value.push(diagnostic)
         searchedIndexers.value++ // Still count as completed even if failed
       }
     })
@@ -847,6 +891,7 @@ async function search() {
     logger.error('Manual search failed:', err)
     searchError.value = 'The search could not be completed. Check the server logs for details.'
   } finally {
+    diagnosticCompletedAt.value = new Date().toISOString()
     searching.value = false
     searchCompleted.value = true
   }
@@ -856,7 +901,8 @@ function exportSearchDiagnostics() {
   const payload = {
     schemaVersion: 1,
     startedAt: diagnosticStartedAt.value,
-    completedAt: new Date().toISOString(),
+    completedAt: diagnosticCompletedAt.value,
+    exportedAt: new Date().toISOString(),
     query: diagnosticQuery.value,
     audiobook: props.audiobook
       ? {
@@ -871,6 +917,7 @@ function exportSearchDiagnostics() {
     summary: {
       totalIndexers: totalIndexers.value,
       completedIndexers: searchedIndexers.value,
+      successfulIndexers: successfulIndexers.value,
       resultCount: results.value.length,
       rejectedByQualityProfile: rejectedResultCount.value,
     },
@@ -885,7 +932,9 @@ function exportSearchDiagnostics() {
         leechers: result.leechers ?? null,
         language: result.language ?? null,
         quality: result.quality ?? result.format ?? null,
-        score: score?.totalScore ?? null,
+        score: getVisibleScoreValue(result.id) ?? null,
+        qualityScore: score?.totalScore ?? null,
+        matchesAudiobookEdition: score?.matchesAudiobookEdition ?? null,
         rejected: score?.isRejected ?? null,
         rejectionReasons: score?.rejectionReasons ?? [],
       }
@@ -943,18 +992,23 @@ function buildQueryVariants(): string[] {
   const series = (book.series ?? '').trim()
   const seriesNumber = (book.seriesNumber ?? '').toString().trim()
 
+  const keyword = bare
+    .split(/\s+/)
+    .reverse()
+    .filter((w) => w.length >= 4 && !/['\u2018\u2019]/.test(w) && /\p{L}/u.test(w))
+    .sort((a, b) => b.length - a.length)[0]
   const candidates = [
     [title, author],
     [title],
     [core, author],
     [core],
+    ...(lastName && keyword ? [[lastName, keyword]] : []),
     [book.asin],
     [bare, author],
     [bare],
-    [series, seriesNumber, author],
+    ...(series ? [[series, seriesNumber, author]] : []),
     [core.replace(/[^\p{L}\p{N}]+/gu, ' ')],
     [core, lastName],
-    [author],
   ]
 
   const seen = new Set<string>()

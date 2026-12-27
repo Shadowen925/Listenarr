@@ -9,6 +9,18 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
     [Trait("Category", "Application")]
     public class SearchPlanningAndGoodreadsTests : BaseTests
     {
+        [Theory]
+        [InlineData("Hobb - Farseer - Book 03 - Assassins Quest - Robin Hobb [MP3]", true)]
+        [InlineData("Fitz and the Fool 02 - Fools Quest - Robin Hobb [MP3]", false)]
+        [InlineData("Fools Quest (2015) by Robin Hobb - Robin Hobb [MP3]", false)]
+        public void PossessiveQuery_UsesIntactKeywordAndStillChecksTitle(string release, bool accepted)
+        {
+            var book = new Audiobook { Title = "Assassin's Quest", Authors = ["Robin Hobb"] };
+            Assert.Contains("Hobb Quest", AudiobookSearchQueryPlanner.BuildIndexerQueries(book, recovery: true));
+            Assert.Contains("Hobb Quest", AudiobookSearchQueryPlanner.BuildIndexerQueries(book));
+            Assert.Equal(accepted, AudiobookSearchResultMatcher.EvaluateIdentity(book, new SearchResult { Title = release }).IsAccepted);
+        }
+
         [Fact]
         public void Matcher_TreatsApostropheTitlesAsEquivalentToUnpunctuatedRelease()
         {

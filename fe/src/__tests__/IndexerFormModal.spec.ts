@@ -21,6 +21,47 @@ import { createPinia } from 'pinia'
 import IndexerFormModal from '@/components/settings/IndexerFormModal.vue'
 
 describe('IndexerFormModal', () => {
+  it('offers direct access only for the AudioBook Bay feed and preserves unrelated settings', async () => {
+    const wrapper = mount(IndexerFormModal, {
+      global: { plugins: [createPinia()] },
+      props: { visible: true, editingIndexer: null },
+    })
+    const feed = {
+      id: 3,
+      name: 'AudioBook Bay',
+      implementation: 'Torznab',
+      url: 'http://jackett/api/v2.0/indexers/audiobookbay/results/torznab/',
+      additionalSettings: '{"other":1}',
+    }
+    await wrapper.setProps({ editingIndexer: feed as never })
+    const vm = wrapper.vm as unknown as {
+      directFirst: boolean
+      buildIndexerPayload: () => { additionalSettings: string }
+    }
+    expect(vm.directFirst).toBe(false)
+    vm.directFirst = true
+    expect(JSON.parse(vm.buildIndexerPayload().additionalSettings)).toEqual({
+      other: 1,
+      audioBookBayDirectFirst: true,
+    })
+    await wrapper.setProps({
+      editingIndexer: { ...feed, additionalSettings: '{"audioBookBayDirectFirst":true}' } as never,
+    })
+    expect(vm.directFirst).toBe(true)
+    vm.directFirst = false
+    expect(JSON.parse(vm.buildIndexerPayload().additionalSettings).audioBookBayDirectFirst).toBe(
+      false,
+    )
+    await wrapper.setProps({
+      editingIndexer: {
+        ...feed,
+        url: 'http://jackett/api/v2.0/indexers/other/results/torznab/',
+      } as never,
+    })
+    expect(vm.directFirst).toBe(false)
+    expect(wrapper.text()).not.toContain('Search AudioBook Bay directly first')
+  })
+
   it('renders API key input as PasswordInput for Newznab/Torznab', async () => {
     const wrapper = mount(IndexerFormModal, {
       global: { plugins: [createPinia()] },

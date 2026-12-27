@@ -22,6 +22,9 @@ import ManualSearchModal from '@/components/domain/search/ManualSearchModal.vue'
 import * as apiModule from '@/services/api'
 
 const { apiService } = apiModule
+if (!apiService.getIndexerHealth) {
+  apiService.getIndexerHealth = async () => []
+}
 
 if (!(apiService as unknown as Record<string, unknown>).getEnabledIndexers) {
   ;(apiService as unknown as { getEnabledIndexers: () => Promise<unknown[]> }).getEnabledIndexers =
@@ -428,6 +431,52 @@ describe('ManualSearchModal.vue', () => {
     expect(badge.exists()).toBe(true)
     // Normalized components: Quality=90, Format=85, Seed=20 -> avg ~65
     expect(badge.text()).toContain('65')
+  })
+
+  it('tries the intact title keyword and stops retrying a failed feed', async () => {
+    vi.spyOn(apiService, 'getEnabledIndexers').mockResolvedValue([
+      { id: 3, name: 'AudioBook Bay', implementation: 'Torznab' } as never,
+      { id: 2, name: 'Offline', implementation: 'Custom' } as never,
+    ])
+    const search = vi.spyOn(apiService, 'searchByApi').mockImplementation(async (id, query) => {
+      if (id === '2') throw Object.assign(new Error('unavailable'), { status: 503 })
+      return query === 'Hobb Quest'
+        ? [
+            {
+              id: 'q',
+              title: 'Hobb - Farseer - Book 03 - Assassins Quest - Robin Hobb',
+              indexerImplementation: 'AudioBookBayDirect',
+            } as never,
+          ]
+        : []
+    })
+    vi.spyOn(apiService, 'getIndexerHealth').mockResolvedValue([
+      {
+        indexerId: 2,
+        consecutiveFailures: 6,
+        lastFailure: 'IndexerTimeout',
+        retryAt: '2099-01-01T00:00:00Z',
+        lastDurationMs: 55000,
+      },
+    ])
+    vi.spyOn(apiService, 'getDefaultQualityProfile').mockResolvedValue({ id: 0 } as never)
+    const wrapper = mount(ManualSearchModal, {
+      props: {
+        isOpen: false,
+        audiobook: { id: 893, title: "Assassin's Quest", authors: ['Robin Hobb'] },
+      },
+      global: { stubs },
+    })
+    await wrapper.setProps({ isOpen: true })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('retry after'))
+    expect(wrapper.text()).toContain('indexer timed out')
+    expect(wrapper.text()).toContain('Direct')
+    expect(search.mock.calls.filter(([id]) => id === '2')).toHaveLength(1)
+    expect(search.mock.calls.filter(([id]) => id === '3').map(([, q]) => q)).toEqual([
+      "Assassin's Quest Robin Hobb",
+      "Assassin's Quest",
+      'Hobb Quest',
+    ])
   })
 
   it('loads and attaches score data after search completes', async () => {

@@ -14,7 +14,9 @@ namespace Listenarr.Infrastructure.Downloads.Submission;
 
 public sealed class GenericTorrentSourceResolver(
     ITorrentFileDownloader torrentFileDownloader,
-    ITorrentMetadataService metadataService) : IDownloadSourceResolver
+    ITorrentMetadataService metadataService,
+    AudioBookBayDirect? direct = null,
+    IIndexerRepository? indexers = null) : IDownloadSourceResolver
 {
     public int Priority => 0;
 
@@ -46,6 +48,17 @@ public sealed class GenericTorrentSourceResolver(
 
         if (bytes == null && string.IsNullOrWhiteSpace(magnet) && !string.IsNullOrWhiteSpace(torrentUrl))
         {
+            if (candidate.SourceDescriptor.IndexerImplementation == AudioBookBayDirect.Implementation)
+            {
+                if (direct == null || indexers == null || candidate.SourceDescriptor.IndexerId is not int indexerId
+                    || await indexers.GetByIdAsync(indexerId, cancellationToken) is not { IsEnabled: true } feed
+                    || !AudioBookBayDirect.Enabled(feed))
+                {
+                    throw new DownloadClientSubmissionException("Direct AudioBook Bay access is unavailable.");
+                }
+                magnet = await direct.ResolveAsync(torrentUrl, cancellationToken);
+                return metadataService.Prepare(candidate, null, magnet, torrentUrl, candidate.SourceDescriptor.FileName);
+            }
             var downloaded = await torrentFileDownloader.DownloadAsync(torrentUrl, cancellationToken);
             bytes = downloaded.TorrentBytes;
             magnet = downloaded.HasMagnet ? downloaded.MagnetUri : magnet;

@@ -99,6 +99,7 @@ export interface MetadataSearchResult extends BaseSearchResult {
 // Legacy SearchResult interface - kept for backwards compatibility
 // Combines both indexer and metadata properties
 export interface SearchResult extends BaseSearchResult {
+  indexerImplementation?: string
   downloadReference?: string
   // Indexer-specific properties
   thumbnailRetentionDays?: number

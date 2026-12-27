@@ -17,6 +17,17 @@ internal static class SearchRegistrationExtensions
     public static IServiceCollection AddSearchServices(this IServiceCollection services)
     {
         services.AddScoped<IIndexerSearchProvider, InternetArchiveSearchProvider>();
+        services.AddHttpClient(AudioBookBayDirect.Implementation, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+            client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Listenarr/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false
+        });
+        services.AddSingleton<AudioBookBayDirect>();
         services.AddSingleton<TorznabRequests>();
         services.AddScoped<IIndexerSearchProvider, TorznabNewznabSearchProvider>();
         services.AddScoped<IIndexerSearchProvider, MyAnonamouseSearchProvider>();

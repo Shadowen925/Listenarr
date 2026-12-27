@@ -27,6 +27,7 @@ namespace Listenarr.Infrastructure.Search.Providers.Torznab;
 public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
 {
     private readonly TorznabRequests _requests;
+    private readonly AudioBookBayDirect? _direct;
     private readonly HttpClient _httpClient;
     private readonly ILogger<TorznabNewznabSearchProvider> _logger;
 
@@ -35,8 +36,10 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
     public TorznabNewznabSearchProvider(
         HttpClient httpClient,
         ILogger<TorznabNewznabSearchProvider> logger,
-        TorznabRequests? requests = null)
+        TorznabRequests? requests = null,
+        AudioBookBayDirect? direct = null)
     {
+        _direct = direct;
         _requests = requests ?? new TorznabRequests();
         _httpClient = httpClient;
         _logger = logger;
@@ -56,6 +59,10 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
             _logger.LogDebug("Indexer API URL: {Url}", redactedUrl);
 
             var token = request?.IndexerToken ?? CancellationToken.None;
+            if (_direct != null && await _direct.TrySearchAsync(indexer, query, token) is { } listings)
+            {
+                return listings;
+            }
             var xmlContent = await _requests.FetchAsync(url, () => FetchAsync(url, indexer, token), token);
 
             // Parse Torznab/Newznab XML response

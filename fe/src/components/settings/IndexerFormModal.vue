@@ -83,6 +83,18 @@
               />
             </FormRow>
 
+            <div v-if="isAudioBookBay()" class="form-section">
+              <label>
+                <input v-model="directFirst" type="checkbox" />
+                Search AudioBook Bay directly first
+              </label>
+              <p>
+                Sends searches and selected listing lookups to audiobookbay.lu using this server's
+                network connection. This may expose its public IP. Jackett remains the fallback for
+                failed or empty searches. Connection Test checks Jackett.
+              </p>
+            </div>
+
             <!-- MyAnonamouse Authentication & Options -->
             <div v-if="formData.implementation === 'MyAnonamouse'" class="form-section">
               <h4>MyAnonamouse Settings</h4>
@@ -360,11 +372,30 @@ const defaultFormData = {
 
 const formData = ref({ ...defaultFormData })
 
+const directFirst = ref(false)
+function isAudioBookBay() {
+  return (
+    formData.value.implementation === 'Torznab' &&
+    /\/indexers\/audiobookbay\/results\/torznab\/?$/i.test(formData.value.url)
+  )
+}
+
 type IndexerPayload = Omit<Indexer, 'id' | 'createdAt' | 'updatedAt'>
 
 const buildIndexerPayload = (): IndexerPayload => {
   const payload = { ...formData.value } as IndexerPayload
   payload.additionalSettings = payload.additionalSettings || ''
+
+  if (
+    payload.implementation === 'Torznab' &&
+    (isAudioBookBay() || payload.additionalSettings?.includes('audioBookBayDirectFirst'))
+  ) {
+    const settings = JSON.parse(payload.additionalSettings || '{}')
+    payload.additionalSettings = JSON.stringify({
+      ...settings,
+      audioBookBayDirectFirst: isAudioBookBay() && directFirst.value,
+    })
+  }
 
   if (payload.implementation === 'MyAnonamouse') {
     const mamOpts: Record<string, unknown> = {
@@ -397,6 +428,7 @@ const buildIndexerPayload = (): IndexerPayload => {
 watch(
   () => props.editingIndexer,
   (newIndexer) => {
+    directFirst.value = false
     if (newIndexer) {
       formData.value = {
         name: newIndexer.name,
@@ -417,6 +449,14 @@ watch(
         additionalSettings: newIndexer.additionalSettings || '',
       }
 
+      if (isAudioBookBay() && newIndexer.additionalSettings) {
+        try {
+          directFirst.value =
+            JSON.parse(newIndexer.additionalSettings)?.audioBookBayDirectFirst === true
+        } catch {
+          directFirst.value = false
+        }
+      }
       // Parse MyAnonamouse credentials from additionalSettings
       if (newIndexer.implementation === 'MyAnonamouse' && newIndexer.additionalSettings) {
         try {
@@ -498,6 +538,7 @@ watch(
 )
 
 const closeModal = () => {
+  directFirst.value = false
   formData.value = { ...defaultFormData }
   emit('close')
 }

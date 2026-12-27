@@ -45,7 +45,13 @@ namespace Listenarr.Application.Search.Matching
                 // A short query can find a release whose filename inserts a series or track number.
                 // The full library metadata still determines whether the result is acceptable.
                 var surname = GetLastName(author);
-                var keyword = NormalizePunctuation(StripLeadingArticle(joined))?
+                // Possessives are often tokenized differently by indexers. Prefer
+                // the intact word in "Assassin's Quest", falling back for single-word titles.
+                var bare = StripLeadingArticle(joined);
+                var intact = bare?.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(word => !word.Contains('\'') && word.Length >= 4 && word.Any(char.IsLetter))
+                    .ToArray();
+                var keyword = NormalizePunctuation(intact is { Length: > 0 } ? string.Join(' ', intact) : bare)?
                     .Split(' ', StringSplitOptions.RemoveEmptyEntries)
                     .Where(word => word.Length >= 4 && word.Any(char.IsLetter))
                     // Prefer the later word on a tie, e.g. Quest over Fools.
