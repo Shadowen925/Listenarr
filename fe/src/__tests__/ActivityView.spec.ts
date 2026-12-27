@@ -1253,6 +1253,36 @@ describe('ActivityView', () => {
     ])
   })
 
+  it('restores an archived tracking row without queuing a download', async () => {
+    mockSignalR()
+    const restore = vi.fn(async () => undefined)
+    const api = mockApi({
+      getIgnoredDownloads: vi.fn(async () => [
+        {
+          id: 'old',
+          status: 'ImportBlocked',
+          title: 'Past attempt',
+          archivedAt: '2026-12-27T06:00:00Z',
+        },
+      ]),
+      restoreDownloadMonitoring: restore,
+    })
+    mockConfigurationStore(false)
+    mockLibraryStore()
+    mockDownloadsStore()
+
+    const wrapper = await mountActivityView()
+    await wrapper.findAll('[role="tab"]')[3]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Past attempt')
+    const button = wrapper.get('.activity-record-list button')
+    expect(button.text()).toBe('Restore record')
+    await button.trigger('click')
+    await flushPromises()
+    expect(restore).toHaveBeenCalledWith('old')
+    expect(api.searchAndDownload).not.toHaveBeenCalled()
+  })
+
   it('separates searchable persistent history from the live queue', async () => {
     mockSignalR()
     const api = mockApi({
@@ -1272,7 +1302,7 @@ describe('ActivityView', () => {
       'Queue',
       'History',
       'Blocklist',
-      'Ignored Downloads',
+      'Ignored & Archived',
     ])
 
     await wrapper.findAll('[role="tab"]')[1]!.trigger('click')

@@ -39,6 +39,11 @@ namespace Listenarr.Domain.Downloads
     public class Download
     {
         public static string METADATA_EXTERNAL_ID_KEY = "ClientDownloadId";
+        public const string ArchivedAtKey = "Activity.ArchivedAt";
+        public const string KeepVisibleKey = "Activity.KeepVisible";
+        public bool IsArchived() => Status is DownloadStatus.Failed or DownloadStatus.ImportBlocked
+            && !string.IsNullOrEmpty(GetMetadataString(ArchivedAtKey));
+
         public const string SourceRetainedMetadataKey = "SourceRetained";
         public const string RecoveredSourceFilesMetadataKey = "RecoveredSourceFiles";
         public static int MaxImportAttempts = 3;

@@ -89,7 +89,7 @@ public partial class DownloadsController : ControllerBase
     }
 
     /// <summary>
-    /// List all download records, optionally filtered by status.
+    /// List current download records. An explicit status filter also includes archived records.
     /// </summary>
     /// <param name="status">Optional status filter (e.g., Queued, Downloading, Completed, Failed).</param>
     [HttpGet]
@@ -111,6 +111,10 @@ public partial class DownloadsController : ControllerBase
             if (!string.IsNullOrEmpty(status) && Enum.TryParse<DownloadStatus>(status, true, out var parsedStatus))
             {
                 filtered = filtered.Where(d => d.Status == parsedStatus);
+            }
+            else
+            {
+                filtered = filtered.Where(d => !d.IsArchived());
             }
 
             var downloads = filtered

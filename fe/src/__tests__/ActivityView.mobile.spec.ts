@@ -129,7 +129,7 @@ describe('ActivityView responsive list', () => {
       'Queue',
       'History',
       'Blocklist',
-      'Ignored Downloads',
+      'Ignored & Archived',
     ])
     expect(wrapper.findAll('.activity-row')).toHaveLength(25)
     expect(wrapper.find('.activity-details summary').text()).toBe('Details')

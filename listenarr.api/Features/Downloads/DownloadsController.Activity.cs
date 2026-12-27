@@ -10,7 +10,8 @@ public partial class DownloadsController
         var downloads = await _downloadRepository.GetAllAsync();
         var ignored = downloads
             .Where(download =>
-                IsTrue(download.GetMetadataString("Activity.Ignored"))
+                download.IsArchived()
+                || IsTrue(download.GetMetadataString("Activity.Ignored"))
                 || (download.Status == DownloadStatus.Moved
                     && IsTrue(download.GetMetadataString(Download.SourceRetainedMetadataKey))))
             .OrderByDescending(download => download.LastImportedAt ?? download.StartedAt)
@@ -22,6 +23,7 @@ public partial class DownloadsController
                 Status = download.Status.ToString(),
                 download.DownloadClientId,
                 ExternalId = download.GetExternalId(),
+                ArchivedAt = download.GetMetadataString(Download.ArchivedAtKey),
                 Ignored = IsTrue(download.GetMetadataString("Activity.Ignored")),
                 SourceRetained = IsTrue(download.GetMetadataString(Download.SourceRetainedMetadataKey)),
                 IgnoredAt = download.GetMetadataString("Activity.IgnoredAt"),
@@ -81,6 +83,15 @@ public partial class DownloadsController
         if (download == null)
         {
             return NotFound(new { error = "Download not found", id });
+        }
+
+        if (download.IsArchived())
+        {
+            // Restoring a historical row must never start an import or change the client.
+            download.Metadata.Remove(Download.ArchivedAtKey);
+            download.SetMetadata(Download.KeepVisibleKey, true);
+            await _downloadService.UpdateAsync(download);
+            return Ok(new { id = download.Id, status = download.Status.ToString() });
         }
 
         var wasIgnored = IsTrue(download.GetMetadataString("Activity.Ignored"));

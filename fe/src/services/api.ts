@@ -749,6 +749,7 @@ class ApiService {
       externalId?: string
       ignored: boolean
       sourceRetained: boolean
+      archivedAt?: string
       ignoredAt?: string
       ignoreReason?: string
     }>

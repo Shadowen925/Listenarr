@@ -172,6 +172,27 @@ namespace Listenarr.Tests.Features.Api.Features.Downloads
         }
 
         [Fact]
+        public async Task ArchivedRecords_AreRestorableWithoutRetryingImport()
+        {
+            var record = new DownloadBuilder().WithId("archive").WithStatus(DownloadStatus.ImportBlocked)
+                .WithDownloadClientConfiguration(_client).Build();
+            record.SetMetadata(Download.ArchivedAtKey, DateTime.UtcNow.ToString("O"));
+            await _downloadRepository.AddAsync(record);
+            var controller = MockUtils.CreateDownloadsController(_provider);
+            var current = Assert.IsType<OkObjectResult>((await controller.GetDownloads()).Result);
+            Assert.DoesNotContain(record.Id, ExtractIds(Assert.IsAssignableFrom<IEnumerable<object>>(current.Value)));
+            var archived = Assert.IsType<OkObjectResult>(await controller.GetIgnoredDownloads());
+            var entry = Assert.Single(Assert.IsAssignableFrom<IEnumerable<object>>(archived.Value));
+            Assert.Equal(record.Id, System.Text.Json.JsonSerializer.SerializeToElement(entry).GetProperty("Id").GetString());
+            Assert.IsType<OkObjectResult>(await controller.RestoreDownloadMonitoring(record.Id));
+            var restored = await _downloadRepository.FindAsync(record.Id);
+            Assert.False(restored!.IsArchived());
+            Assert.NotNull(restored.GetMetadataString(Download.KeepVisibleKey));
+            Assert.Equal(DownloadStatus.ImportBlocked, restored.Status);
+            Assert.Empty(await _downloadProcessingJobRepository.GetByDownloadIdAsync(record.Id));
+        }
+
+        [Fact]
         public async Task IgnoreDownload_PersistsIdentityAndRestoreQueuesOnlyTheExistingRecord()
         {
             await _downloadRepository.AddAsync(new DownloadBuilder()

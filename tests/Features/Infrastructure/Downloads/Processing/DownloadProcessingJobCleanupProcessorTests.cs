@@ -7,6 +7,7 @@
  * by the Free Software Foundation, either version 3 of the License, or
  * (at your option) any later version.
  */
+using Microsoft.EntityFrameworkCore;
 using Listenarr.Tests.Builders;
 using Listenarr.Tests.Common;
 
@@ -14,6 +15,49 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Processing
 {
     public sealed class DownloadProcessingJobCleanupProcessorTests : BaseTests
     {
+        [Theory]
+        [InlineData(DownloadStatus.Failed)]
+        [InlineData(DownloadStatus.ImportBlocked)]
+        public async Task RunCycleAsync_ArchivesOnlyVerifiedOldRecordsAndPreservesHistory(DownloadStatus status)
+        {
+            var root = FileService.GetTempDirectory("archive-library");
+            Directory.CreateDirectory(root);
+            await AddAuthorizedRootAsync(root);
+            var path = Path.Combine(root, "book.m4b");
+            await File.WriteAllBytesAsync(path, [1, 2, 3]);
+            var book = new AudiobookBuilder().WithTitle("Archive test").Build();
+            var factory = _provider.GetRequiredService<IDbContextFactory<ListenArrDbContext>>();
+            await using var db = await factory.CreateDbContextAsync();
+            db.AudiobookFiles.Add(new AudiobookFileBuilder().WithAudiobook(book).WithPath(path).WithSize(3).Build());
+            Download Record(string id, int days) => new DownloadBuilder().WithId(id).WithAudiobookId(book.Id)
+                .WithStartDate(DateTime.UtcNow.AddDays(-days)).WithStatus(status).WithTorrentHash("original").Build();
+            var keep = Record("keep", 60);
+            keep.SetMetadata(Download.KeepVisibleKey, true);
+            db.Downloads.AddRange(Record("old", 60), Record("recent", 1), Record("busy", 60), keep);
+            var job = new DownloadProcessingJobBuilder().WithPending(DateTime.UtcNow.AddDays(-60)).Build();
+            job.DownloadId = "busy";
+            db.DownloadProcessingJobs.Add(job);
+            await db.SaveChangesAsync();
+
+            var worker = _provider.GetRequiredService<IDownloadProcessingJobCleanupProcessor>();
+            await worker.RunCycleAsync();
+            var archived = await _downloadRepository.FindAsync("old");
+            Assert.True(archived!.IsArchived());
+            Assert.Equal(status, archived.Status);
+            Assert.Equal("original", archived.GetMetadataString("TorrentHash"));
+            Assert.False((await _downloadRepository.FindAsync("recent"))!.IsArchived());
+            Assert.False((await _downloadRepository.FindAsync("busy"))!.IsArchived());
+            Assert.False((await _downloadRepository.FindAsync("keep"))!.IsArchived());
+            await worker.RunCycleAsync();
+            Assert.Equal(archived.GetMetadataString(Download.ArchivedAtKey),
+                (await _downloadRepository.FindAsync("old"))!.GetMetadataString(Download.ArchivedAtKey));
+            Assert.Equal(3, new FileInfo(path).Length);
+
+            await File.WriteAllBytesAsync(path, [1]);
+            await worker.RunCycleAsync();
+            Assert.False((await _downloadRepository.FindAsync("old"))!.IsArchived());
+        }
+
         [Fact]
         public async Task RunCycleAsync_RemovesOldTerminalJobsAndKeepsRecentOrActiveJobs()
         {

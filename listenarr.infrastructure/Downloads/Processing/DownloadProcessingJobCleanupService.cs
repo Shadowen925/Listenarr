@@ -71,6 +71,7 @@ namespace Listenarr.Infrastructure.Downloads.Processing
                 "Cleaning up terminal download processing jobs older than {RetentionDays} days",
                 RetentionDays);
 
+            await ResolvedDownloadArchive.ReconcileAsync(scope.ServiceProvider, logger, cancellationToken);
             await processingJobService.CleanupOldJobsAsync(RetentionDays, cancellationToken);
         }
     }

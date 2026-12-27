@@ -27,6 +27,7 @@ namespace Listenarr.Application.Downloads.Queue
         public async Task<DownloadQueueCandidateSet> LoadAsync()
         {
             var queueDisplayCandidates = await downloadRepository.GetQueueDisplayCandidatesAsync();
+            queueDisplayCandidates.RemoveAll(d => d.IsArchived());
             var queueMatchingCandidates = await downloadRepository.GetQueueMatchingCandidatesAsync();
             var knownClientItemIds = await downloadRepository.GetKnownClientItemIdsAsync();
 

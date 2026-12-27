@@ -506,21 +506,26 @@
               >Audiobook {{ download.audiobookId }}</RouterLink
             >
             <p>{{ download.downloadClientId }} Â· {{ download.externalId || download.id }}</p>
-            <small v-if="download.sourceRetained"
+            <small v-if="download.archivedAt">
+              {{ download.status }} &middot; Archived
+              {{ formatApiDateTime(download.archivedAt) }} after checking the library files.
+              Restoring this record keeps it out of automatic archiving.
+            </small>
+            <small v-else-if="download.sourceRetained"
               >Client source retained after verified import</small
             >
             <small v-else>{{ download.ignoreReason || download.status }}</small>
           </div>
           <button
-            v-if="download.ignored"
+            v-if="download.ignored || download.archivedAt"
             class="btn btn-secondary"
             type="button"
             @click="restoreIgnoredDownload(download.id)"
           >
-            Restore monitoring
+            {{ download.archivedAt ? 'Restore record' : 'Restore monitoring' }}
           </button>
         </li>
-        <li v-if="ignoredDownloads.length === 0">No ignored or retained downloads.</li>
+        <li v-if="ignoredDownloads.length === 0">No ignored, archived or retained downloads.</li>
       </ul>
     </section>
 
@@ -641,7 +646,7 @@ const activitySections = [
   { id: 'queue', label: 'Queue' },
   { id: 'history', label: 'History' },
   { id: 'blocklist', label: 'Blocklist' },
-  { id: 'ignored', label: 'Ignored Downloads' },
+  { id: 'ignored', label: 'Ignored & Archived' },
 ] as const
 type ActivitySection = (typeof activitySections)[number]['id']
 const activeSection = ref<ActivitySection>('queue')
