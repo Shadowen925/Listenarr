@@ -134,6 +134,9 @@ namespace Listenarr.Domain.Search
     /// </summary>
     public class SearchResult : BaseSearchResult
     {
+        [JsonIgnore]
+        public string? SelectionReason { get; set; }
+
         // Indexer-specific properties
         public long Size { get; set; }
         public int? Seeders { get; set; }

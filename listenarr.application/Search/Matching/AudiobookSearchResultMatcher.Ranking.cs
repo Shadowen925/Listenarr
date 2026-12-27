@@ -62,16 +62,37 @@ namespace Listenarr.Application.Search.Matching
             return match with { IsAccepted = false, Confidence = 0, Conflicts = ["UnconfirmedAuthor"] };
         }
 
-        public static IEnumerable<QualityScore> RankEligible(Audiobook book, IEnumerable<QualityScore> scores) =>
-            scores.Where(score => !score.IsRejected)
+        public static async Task<List<QualityScore>> RankAutomaticAsync(
+            Audiobook book, List<QualityScore> scores, IDownloadRepository repository)
+        {
+            var history = scores.Any(score => !score.IsRejected && ReleaseAvailability.IsTorrent(score.SearchResult))
+                ? await repository.GetRecentAsync(100) : [];
+            return RankEligible(book, scores, history ?? []).ToList();
+        }
+
+        public static IEnumerable<QualityScore> RankEligible(
+            Audiobook book, IEnumerable<QualityScore> scores, IReadOnlyList<Download>? history = null)
+        {
+            var now = DateTimeOffset.UtcNow;
+            return scores.Where(score => !score.IsRejected)
                 .Select(score => (Score: score, Match: EvaluateAutomatic(book, score.SearchResult)))
                 .Where(item => item.Match.IsAccepted)
-                .OrderByDescending(item => item.Match.PositiveEvidence.Contains("AsinMatch"))
+                .Select(item =>
+                {
+                    var result = item.Score.SearchResult;
+                    var availability = ReleaseAvailability.Assess(result, history ?? [], now);
+                    var rank = item.Score.TotalScore + availability.Adjustment;
+                    result.SelectionReason = $"Match {item.Match.Confidence}, quality {item.Score.TotalScore}, availability {availability.Adjustment:+0;-0;0}. {availability.Reason}";
+                    return (item.Score, item.Match, Rank: rank);
+                })
+                .OrderBy(item => ReleaseAvailability.IsTorrent(item.Score.SearchResult) && item.Score.SearchResult.Seeders <= 0)
+                .ThenByDescending(item => item.Match.PositiveEvidence.Contains("AsinMatch"))
                 .ThenByDescending(item => item.Match.PositiveEvidence.Contains("NarratorMatch"))
+                .ThenByDescending(item => item.Rank + item.Match.Confidence)
                 .ThenByDescending(item => item.Match.Confidence)
-                .ThenByDescending(item => item.Score.TotalScore)
-                .ThenByDescending(item => string.Equals(item.Score.SearchResult.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
+                .ThenByDescending(item => ReleaseAvailability.IsTorrent(item.Score.SearchResult)
                     ? item.Score.SearchResult.Seeders ?? 0 : 0)
                 .Select(item => item.Score);
+        }
     }
 }

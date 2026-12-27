@@ -488,6 +488,7 @@ describe('ActivityView', () => {
             canPause: false,
             canRemove: true,
             localPath: 'C:\\downloads\\B000R34YKC',
+            selectionReason: '12 reported seeders.',
             recoveryState: state,
             recoveryReason: 'No confident audiobook match was found.',
           },
@@ -508,6 +509,7 @@ describe('ActivityView', () => {
     expect(button.exists()).toBe(allowImport)
     const visibleAction = allowImport ? button.text() : wrapper.get('.recovery-action').text()
     expect(visibleAction).toContain(allowImport ? 'Match / Import' : 'No confident audiobook match')
+    expect(wrapper.text()).toContain('12 reported seeders.')
     expect(wrapper.text()).toContain(label)
   })
 

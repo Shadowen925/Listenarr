@@ -52,6 +52,19 @@ namespace Listenarr.Application.Downloads.Stalls
             return [.. keys.Distinct(StringComparer.Ordinal)];
         }
 
+        public void AddPriorFailures(IEnumerable<Download> history)
+        {
+            foreach (var previous in history)
+            {
+                if (previous.Status == DownloadStatus.Failed
+                    || previous.GetMetadataString(StallMetadataKeys.ReplacementState) != null
+                    || previous.GetMetadataString(StallMetadataKeys.Blocklisted) != null)
+                {
+                    AddDownload(previous);
+                }
+            }
+        }
+
         public void AddKey(string releaseKey)
         {
             if (!string.IsNullOrWhiteSpace(releaseKey))

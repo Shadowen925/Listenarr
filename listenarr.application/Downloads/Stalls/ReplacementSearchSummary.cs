@@ -6,6 +6,9 @@ internal sealed class ReplacementSearchSummary
     private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _reasons = new();
 
+    // Recheck exclusions and quality against the latest poll before using a weak fallback.
+    public List<SearchResult> Fallback { get; } = [];
+
     public bool FirstOccurrence(SearchResult result)
     {
         var key = ReleaseRejection.IdKey(result.Id);

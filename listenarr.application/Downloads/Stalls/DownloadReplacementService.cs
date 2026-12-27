@@ -328,16 +328,7 @@ namespace Listenarr.Application.Downloads.Stalls
                 }
             }
 
-            foreach (var previous in await downloadRepository.GetByAudiobookIdAsync(audiobookId))
-            {
-                var replaced = previous.GetMetadataString(StallMetadataKeys.ReplacementState) != null
-                    || previous.Status == DownloadStatus.Failed
-                    || previous.GetMetadataString(StallMetadataKeys.Blocklisted) != null;
-                if (replaced)
-                {
-                    excluded.AddDownload(previous);
-                }
-            }
+            excluded.AddPriorFailures(await downloadRepository.GetByAudiobookIdAsync(audiobookId));
 
             return excluded;
         }

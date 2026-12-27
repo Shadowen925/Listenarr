@@ -153,6 +153,7 @@ namespace Listenarr.Application.Downloads.Submission
             // to true to ensure only indexers are queried (no Amazon/Audible scraping).
             var searchResults = await searchService.SearchAsync(searchQuery, isAutomaticSearch: true);
             var excluded = await ReleaseRejectionSet.LoadAsync(releaseRejections, audiobookId);
+            excluded.AddPriorFailures(await downloadRepository.GetByAudiobookIdAsync(audiobookId));
             searchResults = searchResults?.Where(result => !excluded.Matches(result)
                 && AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted).ToList() ?? [];
 
@@ -183,7 +184,7 @@ namespace Listenarr.Application.Downloads.Submission
             }
 
             // Only consider non-rejected, score > 0 results
-            var topResult = AudiobookSearchResultMatcher.RankEligible(audiobook, scoredResults)
+            var topResult = (await AudiobookSearchResultMatcher.RankAutomaticAsync(audiobook, scoredResults, downloadRepository))
                 .Where(score => score.TotalScore > 0)
                 .FirstOrDefault();
 

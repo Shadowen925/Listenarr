@@ -128,6 +128,7 @@ namespace Listenarr.Application.Downloads.Queue
         private static void Enrich(QueueItem item, Download download, StalledDownloadPolicy? policy = null)
         {
             var state = StallTracker.GetState(download);
+            item.SelectionReason = download.GetMetadataString("SelectionReason");
             item.StallState = state;
             item.StallReason = download.GetMetadataString(StallMetadataKeys.Reason);
             item.StallSince = StallTracker.ReadDate(download, StallMetadataKeys.Since);

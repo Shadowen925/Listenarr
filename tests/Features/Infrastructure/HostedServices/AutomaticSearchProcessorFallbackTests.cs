@@ -764,6 +764,28 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
             It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 2)]
+    [InlineData(8, 1)]
+    public async Task SearchAudiobookAsync_ChecksOneMoreSpellingOnlyForWeakSwarms(int seeders, int expectedQueries)
+    {
+        using var fixture = new Fixture(("weak", 85));
+        fixture.Audiobook.Authors = ["Troy Ashford"];
+        var result = Assert.Single(fixture.Results);
+        result.Title = "Test Book Troy Ashford";
+        result.Artist = "Troy Ashford";
+        result.NzbUrl = "";
+        result.DownloadType = "Torrent";
+        result.MagnetLink = "magnet:?xt=urn:btih:" + new string('a', 40);
+        result.Seeders = seeders;
+
+        await fixture.Processor.SearchAudiobookAsync(fixture.Audiobook.Id, CancellationToken.None);
+
+        Assert.Equal(expectedQueries, fixture.SearchQueries.Count);
+        Assert.Contains("reported seeder", result.SelectionReason);
+    }
+
     [Fact]
     public async Task SearchAudiobookAsync_ContinuesAfterOneQueryVariantFails()
     {

@@ -37,6 +37,11 @@ namespace Listenarr.Application.Downloads.Submission
                 ["DownloadType"] = submission.Protocol.ToString()
             };
 
+            if (!string.IsNullOrWhiteSpace(candidate.SelectionReason))
+            {
+                metadata["SelectionReason"] = candidate.SelectionReason;
+            }
+
             if (!string.IsNullOrWhiteSpace(candidate.Id))
             {
                 metadata["ReleaseId"] = candidate.Id;

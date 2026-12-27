@@ -221,6 +221,10 @@
                     <dt>Ratio</dt>
                     <dd>{{ item.ratio.toFixed(2) }}</dd>
                   </div>
+                  <div v-if="item.selectionReason">
+                    <dt>Automatic selection</dt>
+                    <dd>{{ item.selectionReason }}</dd>
+                  </div>
                   <div v-if="item.recoveryReason">
                     <dt>Recovery</dt>
                     <dd>{{ item.recoveryReason }}</dd>
@@ -838,6 +842,10 @@ const convertDownloadToQueueItem = (download: Download): QueueItem => {
     localPath: download.downloadPath,
     missingFromClient: typeof recoveryState === 'string',
     recoveryState: typeof recoveryState === 'string' ? recoveryState : undefined,
+    selectionReason:
+      typeof download.metadata?.SelectionReason === 'string'
+        ? download.metadata.SelectionReason
+        : undefined,
     recoveryReason: typeof recoveryReason === 'string' ? recoveryReason : undefined,
     activityOperationIdentity: `${download.downloadClientId}:${externalId}`,
     activityAssociatedDownloadIds: [download.id],

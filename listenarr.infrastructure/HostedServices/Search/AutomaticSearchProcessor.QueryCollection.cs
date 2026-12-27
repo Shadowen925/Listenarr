@@ -28,6 +28,7 @@ public partial class AutomaticSearchProcessor
         // A slow endpoint gets another chance on the next book, not on every spelling.
         var unavailable = new HashSet<int>();
 
+        var checkOneMoreVariant = false;
         foreach (var query in searchQueries)
         {
             queriesAttempted.Add(query);
@@ -88,6 +89,10 @@ public partial class AutomaticSearchProcessor
                 && exception is not StackOverflowException)
             {
                 lastFailure = exception;
+                if (checkOneMoreVariant)
+                {
+                    break;
+                }
                 _logger.LogWarning(
                     "Automatic search query failed for audiobook {AudiobookId} ({FailureType}); trying remaining query variants",
                     audiobookId,
@@ -103,15 +108,23 @@ public partial class AutomaticSearchProcessor
                 }
             }
 
-            // Queries run broad-to-narrow; once one yields releases matching this book, the rest only
-            // add indexer load (some indexers take ~7s per query).
-            if (audiobook != null
-                && queryResults.Any(result => excluded?.Matches(result) != true
-                    && (!string.Equals(result.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
-                        || (result.Seeders ?? 0) >= (audiobook.QualityProfile?.MinimumSeeders ?? 0))
-                    && Listenarr.Application.Search.Matching.AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted))
+            // Keep the first weak release as a fallback while checking one more spelling.
+            if (checkOneMoreVariant)
             {
                 break;
+            }
+            if (audiobook != null)
+            {
+                var matches = queryResults.Where(result => excluded?.Matches(result) != true
+                    && (!string.Equals(result.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
+                        || (result.Seeders ?? 0) >= (audiobook.QualityProfile?.MinimumSeeders ?? 0))
+                    && Listenarr.Application.Search.Matching.AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted).ToList();
+                if (matches.Any(result => !string.Equals(result.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
+                    || result.Seeders >= 3))
+                {
+                    break;
+                }
+                checkOneMoreVariant = matches.Any(result => result.Seeders is 1 or 2);
             }
         }
 

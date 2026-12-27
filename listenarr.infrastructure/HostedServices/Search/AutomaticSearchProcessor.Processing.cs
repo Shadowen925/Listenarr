@@ -262,7 +262,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
                 releaseRejectionCount,
                 scoredResults);
 
-            var eligibleResults = AudiobookSearchResultMatcher.RankEligible(audiobook, scoredResults)
+            var eligibleResults = (await AudiobookSearchResultMatcher.RankAutomaticAsync(audiobook, scoredResults, downloadRepository))
                 .Where(result => string.IsNullOrWhiteSpace(bestExistingQuality)
                     || _qualityEvaluator.IsQualityBetter(
                         result.SearchResult.Quality,

@@ -523,6 +523,70 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             f.VerifySubmissions(stillStalled ? Times.Once() : Times.Never());
         }
 
+        [Theory]
+        [InlineData(true, "Book Healthy")]
+        [InlineData(false, "Book Weak")]
+        public async Task AutoReplace_ChecksOneMoreVariantBeforeTakingWeakRelease(bool hasBetter, string expected)
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.SetupResults();
+            f.Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook
+            {
+                Id = 7,
+                Title = "Book",
+                Authors = ["A"],
+                QualityProfile = new QualityProfile()
+            });
+            var calls = 0;
+            var reply = new TaskCompletionSource<List<IndexerSearchResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var pending = new StalledReleaseSearch("d1", (_, _) =>
+                ++calls == 1 ? Task.FromResult(new List<IndexerSearchResult>
+                {
+                    SearchResultConverters.ToIndexerSearchResult(Release("2", "Book Weak", 1))
+                }) : reply.Task, TimeProvider.System);
+            Task<ReplacementOutcome> Poll() => f.Service.TryAutoReplaceAsync("d1", TorrentClient(),
+                Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove }, pendingSearch: pending);
+
+            Assert.Equal(ReplacementOutcomeKind.Searching, (await Poll()).Kind);
+            f.VerifySubmissions(Times.Never());
+            reply.SetResult(hasBetter ? [SearchResultConverters.ToIndexerSearchResult(Release("3", "Book Healthy", 8))] : []);
+            await pending.GetOrStart("Book", CancellationToken.None);
+
+            Assert.True((await Poll()).Success);
+            Assert.Equal(2, calls);
+            f.Downloads.Verify(d => d.SendToDownloadClientAsync(
+                It.Is<TrustedDownloadCandidate>(c => c.Title == expected && c.SelectionReason != null), "c1", 7), Times.Once);
+        }
+
+        [Fact]
+        public async Task AutoReplace_FollowUpTimeoutLeavesOriginalTracked()
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            f.SetupResults();
+            f.Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook
+            {
+                Id = 7,
+                Title = "Book",
+                Authors = ["A"],
+                QualityProfile = new QualityProfile()
+            });
+            using var pending = new StalledReleaseSearch("d1", (query, _) =>
+                query == "Book" ? Task.FromException<List<IndexerSearchResult>>(new TimeoutException())
+                : Task.FromResult(new List<IndexerSearchResult>
+                {
+                    SearchResultConverters.ToIndexerSearchResult(Release("2", "Book Weak", 1))
+                }), TimeProvider.System);
+            await f.Service.TryAutoReplaceAsync("d1", TorrentClient(),
+                Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove }, pendingSearch: pending);
+
+            Assert.Equal(DownloadStatus.Downloading, f.Old.Status);
+            Assert.Contains("timed out", f.Old.GetMetadataString(StallMetadataKeys.Reason));
+            f.VerifySubmissions(Times.Never());
+            f.Removal.VerifyGatewayCalls(Times.Never(), false);
+        }
+
         [Fact]
         public async Task AutoReplace_TitleFallbackSurvivesMultiplePollsWithoutRepeatingSearch()
         {

@@ -370,6 +370,7 @@ namespace Listenarr.Domain.Downloads
         /// <summary>True when Listenarr tracks this download but the client did not report it.</summary>
         public bool MissingFromClient { get; set; }
         public string? RecoveryState { get; set; }
+        public string? SelectionReason { get; set; }
         public string? RecoveryReason { get; set; }
         public string? ActivityOperationIdentity { get; set; }
 

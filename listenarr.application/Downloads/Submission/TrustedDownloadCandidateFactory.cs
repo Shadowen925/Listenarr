@@ -75,7 +75,8 @@ public static class TrustedDownloadCandidateFactory
                 result.IndexerImplementation,
                 protocol,
                 locators,
-                result.TorrentFileName));
+                result.TorrentFileName))
+        { SelectionReason = result.SelectionReason };
     }
 
     internal static DownloadProtocol ResolveProtocol(SearchResult result)

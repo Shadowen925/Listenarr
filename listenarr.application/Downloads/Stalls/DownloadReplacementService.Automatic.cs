@@ -74,7 +74,7 @@ namespace Listenarr.Application.Downloads.Stalls
                     var waiting = false;
                     var request = new SearchRequest { StallRecoveryToken = budget.Token };
                     var excluded = await GetExcludedReleasesAsync(audiobookId, download, ct);
-                    async Task<TrustedDownloadCandidate?> FindAlternativeAsync(string query)
+                    async Task<TrustedDownloadCandidate?> FindAlternativeAsync(string query, bool hasNext)
                     {
                         budget.Token.ThrowIfCancellationRequested();
                         var lookup = pendingSearch?.GetOrStart(query, ct)
@@ -86,7 +86,10 @@ namespace Listenarr.Application.Downloads.Stalls
                         }
                         var results = await lookup;
                         budget.Token.ThrowIfCancellationRequested();
-                        var eligible = new List<SearchResult>();
+                        var comparing = summary.Fallback.Count > 0;
+                        var eligible = summary.Fallback.Where(result => !excluded.Matches(result)
+                            && AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted).ToList();
+                        summary.Fallback.Clear();
                         foreach (var result in results.Select(SearchResultConverters.ToSearchResult))
                         {
                             if (!summary.FirstOccurrence(result))
@@ -121,12 +124,18 @@ namespace Listenarr.Application.Downloads.Stalls
                             return null;
                         }
 
+                        if (!comparing && hasNext && eligible.All(result => result.Seeders is null or < 3))
+                        {
+                            summary.Fallback.AddRange(eligible);
+                            return null;
+                        }
+
                         var scored = await qualityProfileService.ScoreSearchResults(eligible, audiobook.QualityProfile);
                         foreach (var rejected in scored.Where(score => score.IsRejected))
                         {
                             summary.Reject("rejected by quality profile");
                         }
-                        foreach (var score in AudiobookSearchResultMatcher.RankEligible(audiobook, scored))
+                        foreach (var score in await AudiobookSearchResultMatcher.RankAutomaticAsync(audiobook, scored, downloadRepository))
                         {
                             budget.Token.ThrowIfCancellationRequested();
                             var choice = TrustedDownloadCandidateFactory.Create(score.SearchResult);
@@ -162,7 +171,7 @@ namespace Listenarr.Application.Downloads.Stalls
                     candidate = null;
                     for (var i = start; i < queries.Count && candidate == null && !waiting; i++)
                     {
-                        candidate = await FindAlternativeAsync(queries[i]);
+                        candidate = await FindAlternativeAsync(queries[i], i + 1 < queries.Count);
                     }
                     if (waiting)
                     {

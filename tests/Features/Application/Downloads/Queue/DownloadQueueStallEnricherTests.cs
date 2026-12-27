@@ -15,12 +15,14 @@ namespace Listenarr.Tests.Features.Application.Downloads.Queue
             var client = CreateClient("client-a");
             client.Settings = new() { ["stalledAutoSearchAlternatives"] = enabled, ["stalledMaxReplacementAttempts"] = 3 };
             var download = CreateStalledDownload("d", client.Id);
+            download.Metadata["SelectionReason"] = "12 reported seeders.";
             download.Metadata[StallMetadataKeys.NextReplacementAt] = "2026-12-24T15:00:00Z";
             var item = new QueueItem { Id = download.Id, DownloadClientId = client.Id };
 
             DownloadQueueStallEnricher.Apply([item], [download], [client], new HashSet<string> { client.Id },
                 new ApplicationSettings { StalledAutoSearchAlternatives = !enabled });
 
+            Assert.Equal("12 reported seeders.", item.SelectionReason);
             Assert.Equal(limit, item.AutomaticReplacementLimit);
             Assert.Equal(enabled, item.NextReplacementAt.HasValue);
         }

@@ -47,6 +47,8 @@ public sealed record TrustedDownloadCandidate(
     int? Seeders,
     DownloadSourceDescriptor SourceDescriptor)
 {
+    internal string? SelectionReason { get; init; }
+
     // Server-only. Never fetch a replacement URL again after retiring the original.
     internal PreparedTorrentSubmission? PreparedReplacement { get; init; }
 }

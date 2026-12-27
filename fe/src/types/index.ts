@@ -226,6 +226,7 @@ export interface QueueItem {
   replacementError?: string | null
   missingFromClient?: boolean
   recoveryState?: string | null
+  selectionReason?: string | null
   recoveryReason?: string | null
   activityKey?: string
   activityOperationId?: string

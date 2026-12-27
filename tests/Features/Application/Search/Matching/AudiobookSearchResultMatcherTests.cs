@@ -1,3 +1,4 @@
+using Listenarr.Application.Downloads.Stalls;
 using Listenarr.Application.Search.Matching;
 using Listenarr.Tests.Common;
 
@@ -87,6 +88,66 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
             var book = new Audiobook { Title = "Golden Fool", Narrators = ["James Langton"] };
             var result = new SearchResult { Title = title, Narrator = "Unknown" };
             Assert.Equal(accepted, AudiobookSearchResultMatcher.EvaluateAutomatic(book, result).IsAccepted);
+        }
+
+        private static QualityScore Release(string source, int? seeds, int quality, string type = "Torrent") =>
+            new()
+            {
+                SearchResult = new SearchResult { Title = "Golden Fool", Source = source, Seeders = seeds, DownloadType = type },
+                TotalScore = quality
+            };
+
+        [Fact]
+        public void RankEligible_PrefersHealthySwarmWithoutOverridingQualityOrIdentity()
+        {
+            var book = new Audiobook { Title = "Golden Fool" };
+            var placeholder = Release("AudioBook Bay", 1, 100);
+            var healthy = Release("Knaben", 12, 88);
+            var poor = Release("Other", 35, 65);
+            var rejected = Release("Other", 300, 100);
+            rejected.RejectionReasons.Add("Below cutoff");
+            var wrong = Release("Other", 100, 100);
+            wrong.SearchResult.Title = "Fool's Fate";
+
+            var ranked = AudiobookSearchResultMatcher.RankEligible(book, [wrong, rejected, poor, placeholder, healthy]).ToList();
+
+            Assert.Equal([healthy, placeholder, poor], ranked);
+            Assert.Contains("placeholder", placeholder.SearchResult.SelectionReason);
+            Assert.Equal(100, placeholder.TotalScore);
+            Assert.Contains("12 reported seeders", healthy.SearchResult.SelectionReason);
+        }
+
+        [Theory]
+        [InlineData("DDL")]
+        [InlineData("Usenet")]
+        public void RankEligible_PreservesNonTorrentQualityAndDistinguishesZeroFromUnknown(string type)
+        {
+            var book = new Audiobook { Title = "Golden Fool" };
+            var direct = Release("Other", null, 85, type);
+            var unknown = Release("Unknown", null, 99);
+            var zero = Release("None", 0, 100);
+            Assert.Equal([direct, unknown, zero], AudiobookSearchResultMatcher.RankEligible(book, [zero, unknown, direct]));
+        }
+
+        [Fact]
+        public void RankEligible_UsesAgeAndPastStallsOnlyForComparableSources()
+        {
+            var book = new Audiobook { Title = "Golden Fool" };
+            var recent = Release("A", 1, 84);
+            var old = Release("A", 1, 86);
+            old.SearchResult.PublishedDate = "2019-01-01";
+            var other = Release("B", 1, 81);
+            var history = Enumerable.Range(1, 3).Select(i =>
+            {
+                var download = new Download { Id = i.ToString(), Status = DownloadStatus.Failed };
+                download.SetMetadata("Source", "A");
+                download.SetMetadata("DownloadType", "Torrent");
+                download.SetMetadata(StallMetadataKeys.ReplacementState, "Submitted");
+                return download;
+            }).ToList();
+            Assert.Equal([recent, old, other], AudiobookSearchResultMatcher.RankEligible(book, [old, recent, other]));
+            Assert.Equal([other, recent, old], AudiobookSearchResultMatcher.RankEligible(book, [old, recent, other], history));
+            Assert.Contains("3 stalled", recent.SearchResult.SelectionReason);
         }
 
         [Fact]
