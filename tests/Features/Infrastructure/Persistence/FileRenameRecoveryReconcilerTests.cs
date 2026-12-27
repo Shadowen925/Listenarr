@@ -729,6 +729,51 @@ public sealed class FileRenameRecoveryReconcilerTests : BaseTests
         Assert.Equal(primaryFile, persisted.FilePath);
     }
 
+    [Theory]
+    [InlineData("notes", true)]
+    [InlineData("other", false)]
+    [InlineData(null, false)]
+    public async Task ReconcileAsync_InterruptedCompanionCopy_RequiresOriginalBytes(
+        string? content, bool shouldComplete)
+    {
+        var scenario = await CreateScenarioAsync("copy-" + (content ?? "missing"));
+        var source = Path.ChangeExtension(scenario.Destination, ".rtf");
+        var target = Path.ChangeExtension(scenario.Source, ".rtf");
+        await File.WriteAllTextAsync(source, "notes");
+        if (content != null)
+        {
+            await File.WriteAllTextAsync(target, content);
+        }
+
+        var factory = _provider.GetRequiredService<IDbContextFactory<ListenArrDbContext>>();
+        await using var db = await factory.CreateDbContextAsync();
+        db.FileMutationJournals.Add(new FileMutationJournal
+        {
+            OperationId = scenario.OperationId,
+            Action = FileAction.Copy,
+            SourcePath = source,
+            DestinationPath = target,
+            SourcePhysicalObjectIdentity = GetFileIdentity(source),
+            SourceLength = 5,
+            SourceSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("notes"u8)),
+            AudiobookId = scenario.AudiobookId,
+            AudiobookFileId = FileMutationOwner.RegistrationCompanionFile,
+            State = FileMutationJournalState.NeedsAttention,
+            Error = FileMutationJournalRecoveryPolicy.RegisteredTargetIdentityMismatch
+        });
+        await db.SaveChangesAsync();
+        var service = _provider.GetRequiredService<IFileRenameRecoveryReconciler>();
+        await service.ReconcileAsync();
+        await service.ReconcileAsync();
+        var row = await db.FileMutationJournals.AsNoTracking()
+            .SingleAsync(j => j.OperationId == scenario.OperationId);
+        Assert.Equal(shouldComplete ? FileMutationJournalState.Completed : FileMutationJournalState.NeedsAttention,
+            row.State);
+        Assert.Equal("notes", await File.ReadAllTextAsync(source));
+        Assert.Equal(content, File.Exists(target) ? await File.ReadAllTextAsync(target) : null);
+        Assert.Equal("audio", await File.ReadAllTextAsync(scenario.Source));
+    }
+
     private async Task<Scenario> CreateScenarioAsync(string name)
     {
         var root = FileService.GetTempDirectory($"rename-recovery-{name}");
