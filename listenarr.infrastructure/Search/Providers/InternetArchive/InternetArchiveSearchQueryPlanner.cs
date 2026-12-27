@@ -26,21 +26,23 @@ internal static partial class InternetArchiveSearchQueryPlanner
 
         if (!string.IsNullOrWhiteSpace(normalizedTitle) && !string.IsNullOrWhiteSpace(normalizedAuthor))
         {
-            queries.Add(BuildQuery(normalizedCollection, $"title:({normalizedTitle}) AND creator:({normalizedAuthor})"));
+            queries.Add(BuildQuery(normalizedCollection, $"title:\"{normalizedTitle}\" AND creator:\"{normalizedAuthor}\""));
         }
 
         if (!string.IsNullOrWhiteSpace(normalizedTitle))
         {
-            queries.Add(BuildQuery(normalizedCollection, $"title:({normalizedTitle})"));
+            queries.Add(BuildQuery(normalizedCollection, $"title:\"{normalizedTitle}\""));
         }
 
         var broadTerms = CreateBroadTerms(normalizedQuery, normalizedTitle, normalizedAuthor);
         if (!string.IsNullOrWhiteSpace(broadTerms))
         {
-            // Internet Archive's fielded title/creator search does not reliably match mixed
-            // title + author free text. A collection-scoped metadata query allows terms to
-            // match across IA metadata fields, which is required for common audiobook queries.
-            queries.Add(BuildQuery(normalizedCollection, $"({broadTerms})"));
+            // Plain free text also searches descriptions and can exhaust the metadata
+            // budget before the first matching book. Mixed input can be in either order.
+            var terms = broadTerms.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(TitleOrCreator);
+            queries.Add(BuildQuery(normalizedCollection, string.Join(" AND ", terms)));
         }
 
         return new InternetArchiveSearchQueryPlan(
@@ -49,8 +51,30 @@ internal static partial class InternetArchiveSearchQueryPlanner
             queries.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
-    private static string BuildQuery(string collection, string criteria) =>
-        $"collection:{collection} AND {criteria}";
+    private static string BuildQuery(string collection, string criteria)
+    {
+        var scope = $"collection:{collection} AND mediatype:audio";
+        if (collection.Equals("gutenberg", StringComparison.OrdinalIgnoreCase))
+        {
+            scope += " AND rights:\"Public domain in the USA\" AND description:\"Book from Project Gutenberg\"";
+        }
+
+        return $"{scope} AND {criteria}";
+    }
+
+    private static string TitleOrCreator(string term)
+    {
+        static string Fields(string value) => $"title:\"{value}\" OR creator:\"{value}\"";
+
+        // Listenarr also sends apostrophe-free variants such as "Alices".
+        if (term.Length > 3 && term.EndsWith("s", StringComparison.OrdinalIgnoreCase)
+            && !term.Contains('\''))
+        {
+            return $"({Fields(term)} OR {Fields(term[..^1] + "'s")})";
+        }
+
+        return $"({Fields(term)})";
+    }
 
     private static string CreateBroadTerms(string? query, string? title, string? author)
     {

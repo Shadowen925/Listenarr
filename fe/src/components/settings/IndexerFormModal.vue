@@ -160,13 +160,14 @@
                   :required="formData.implementation === 'InternetArchive'"
                 >
                   <option value="librivoxaudio">Librivox (Free Audiobooks)</option>
+                  <option value="gutenberg">Project Gutenberg (US public domain audiobooks)</option>
                   <option value="audio_bookspoetry">Audio Books & Poetry</option>
                 </select>
               </div>
               <small class="info-text">
                 <PhInfo />
-                Choose which Internet Archive collection to search. Librivox contains public domain
-                audiobooks read by volunteers.
+                LibriVox offers volunteer readings. Project Gutenberg searches audio books marked
+                public domain in the US and may include computer narration.
               </small>
             </div>
 

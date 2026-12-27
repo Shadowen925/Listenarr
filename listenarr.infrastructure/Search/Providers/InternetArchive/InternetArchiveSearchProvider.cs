@@ -100,6 +100,7 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
             var searchResults = new List<IndexerSearchResult>();
             var successfulQueries = 0;
             var failedQueries = 0;
+            var metadataRead = false;
 
             var queryIndex = 0;
             foreach (var searchQuery in queryPlan.Queries)
@@ -145,18 +146,26 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
                         continue;
                     }
 
-                    successfulQueries++;
-                    var jsonResponse = await response.Content.ReadAsStringAsync();
+                    var jsonResponse = await response.Content.ReadAsStringAsync(request?.IndexerToken ?? CancellationToken.None);
                     _logger.LogDebug("Internet Archive response length: {Length}", jsonResponse.Length);
 
-                    var queryResults = await ParseInternetArchiveSearchResponse(
-                        jsonResponse,
-                        indexer,
-                        applicationSettings.ExtractArchives,
-                        processedIdentifiers,
-                        MaxItemsToProcess - processedIdentifiers.Count,
-                        request?.IndexerToken ?? CancellationToken.None);
-                    searchResults.AddRange(queryResults);
+                    try
+                    {
+                        var (queryResults, readMetadata) = await ParseInternetArchiveSearchResponse(
+                            jsonResponse,
+                            indexer,
+                            applicationSettings.ExtractArchives,
+                            processedIdentifiers,
+                            MaxItemsToProcess - processedIdentifiers.Count,
+                            request?.IndexerToken ?? CancellationToken.None);
+                        successfulQueries++;
+                        metadataRead |= readMetadata;
+                        searchResults.AddRange(queryResults);
+                    }
+                    catch (InvalidDataException)
+                    {
+                        failedQueries++;
+                    }
                 }
             }
 
@@ -164,6 +173,11 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
             {
                 throw new HttpRequestException(
                     $"Internet Archive search failed for all {failedQueries} query variant(s).");
+            }
+
+            if (processedIdentifiers.Count > 0 && !metadataRead)
+            {
+                throw new HttpRequestException("Internet Archive metadata requests all failed.");
             }
 
             _logger.LogInformation("Internet Archive returned {Count} results", searchResults.Count);
@@ -179,7 +193,7 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
         }
     }
 
-    private async Task<List<IndexerSearchResult>> ParseInternetArchiveSearchResponse(
+    private async Task<(List<IndexerSearchResult> Results, bool ReadMetadata)> ParseInternetArchiveSearchResponse(
         string jsonResponse,
         Indexer indexer,
         bool allowArchives,
@@ -188,6 +202,7 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
         CancellationToken token)
     {
         var results = new List<IndexerSearchResult>();
+        var readMetadata = false;
 
         try
         {
@@ -197,14 +212,12 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
 
             if (!doc.RootElement.TryGetProperty("response", out var responseObj))
             {
-                _logger.LogWarning("Internet Archive response missing 'response' object");
-                return results;
+                throw new InvalidDataException("Internet Archive response missing response object.");
             }
 
             if (!responseObj.TryGetProperty("docs", out var docsArray))
             {
-                _logger.LogWarning("Internet Archive response missing 'docs' array");
-                return results;
+                throw new InvalidDataException("Internet Archive response missing docs array.");
             }
 
             _logger.LogDebug("Found {Count} Internet Archive items in response", docsArray.GetArrayLength());
@@ -255,13 +268,14 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
                         continue;
                     }
 
-                    var metadataJson = await metadataResponse.Content.ReadAsStringAsync();
+                    var metadataJson = await metadataResponse.Content.ReadAsStringAsync(token);
                     var plan = InternetArchiveRepresentationPlanner.Create(
                         metadataJson,
                         identifier,
                         title,
                         allowArchives);
 
+                    readMetadata = true;
                     foreach (var issue in plan.Issues)
                     {
                         _logger.LogWarning(
@@ -321,10 +335,10 @@ public class InternetArchiveSearchProvider : IIndexerSearchProvider
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
         {
-            _logger.LogError(ex, "Error parsing Internet Archive response");
+            throw new InvalidDataException("Invalid Internet Archive search response.", ex);
         }
 
-        return results;
+        return (results, readMetadata);
     }
 
     private static string ReadInternetArchiveField(JsonElement value)

@@ -29,7 +29,7 @@ internal static partial class InternetArchiveRepresentationPlanner
         var representations = new List<InternetArchiveRepresentation>();
         var issues = new List<InternetArchivePlanIssue>();
 
-        AddM4bRepresentation(files, identifier, representations);
+        AddGroupedRepresentation(files, identifier, ArchiveEncoding.M4b, allowArchives, representations, issues);
         AddGroupedRepresentation(files, identifier, ArchiveEncoding.Mp3_128, allowArchives, representations, issues);
         AddGroupedRepresentation(files, identifier, ArchiveEncoding.Mp3Vbr, allowArchives, representations, issues);
         AddGroupedRepresentation(files, identifier, ArchiveEncoding.Mp3_64, allowArchives, representations, issues);
@@ -45,7 +45,7 @@ internal static partial class InternetArchiveRepresentationPlanner
     {
         if (!root.TryGetProperty("files", out var filesElement) || filesElement.ValueKind != JsonValueKind.Array)
         {
-            return [];
+            throw new InvalidDataException("Internet Archive metadata is missing its file list.");
         }
 
         var files = new List<ArchiveFile>();
@@ -67,29 +67,6 @@ internal static partial class InternetArchiveRepresentationPlanner
         return files;
     }
 
-    private static void AddM4bRepresentation(
-        IReadOnlyList<ArchiveFile> files,
-        string identifier,
-        ICollection<InternetArchiveRepresentation> results)
-    {
-        var file = files
-            .Where(candidate => candidate.Encoding == ArchiveEncoding.M4b)
-            .OrderByDescending(candidate => candidate.Size)
-            .ThenBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault();
-        if (file == null)
-        {
-            return;
-        }
-
-        results.Add(new InternetArchiveRepresentation(
-            "M4B",
-            "M4B",
-            file.Size,
-            1,
-            [CreateArtifact(identifier, file)]));
-    }
-
     private static void AddGroupedRepresentation(
         IReadOnlyList<ArchiveFile> files,
         string identifier,
@@ -100,7 +77,8 @@ internal static partial class InternetArchiveRepresentationPlanner
     {
         var tracks = files
             .Where(file => file.Encoding == encoding && file.Packaging == DirectDownloadArtifactPackaging.File)
-            .OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(file => file.Name, StringComparer.Create(System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.NumericOrdering))
             .ToList();
         var archive = allowArchives
             ? files
@@ -164,7 +142,7 @@ internal static partial class InternetArchiveRepresentationPlanner
             : DirectDownloadArtifactPackaging.File;
         var normalizedFormat = format.ToLowerInvariant();
 
-        if (string.Equals(extension, ".m4b", StringComparison.OrdinalIgnoreCase) || normalizedFormat.Contains("apple audiobook") || normalizedFormat == "m4b")
+        if (string.Equals(extension, ".m4b", StringComparison.OrdinalIgnoreCase))
         {
             encoding = ArchiveEncoding.M4b;
             packaging = DirectDownloadArtifactPackaging.File;

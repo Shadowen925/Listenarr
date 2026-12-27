@@ -31,6 +31,57 @@ public sealed class InternetArchiveSearchProviderTests : BaseTests
             () => provider.SearchAsync(CreateIndexer(), "Alice"));
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("not JSON")]
+    [InlineData("{\"response\":{}}")]
+    public async Task SearchAsync_InvalidSuccessfulResponse_IsNotAHealthyEmptySearch(string payload)
+    {
+        var provider = CreateProvider(_ => Ok(payload));
+        await Assert.ThrowsAsync<HttpRequestException>(() => provider.SearchAsync(CreateIndexer(), "Alice"));
+    }
+
+    [Fact]
+    public async Task SearchAsync_MetadataOutage_IsNotAHealthyEmptySearch()
+    {
+        var provider = CreateProvider(uri => IsAdvancedSearch(uri)
+            ? Ok(CreateSearchResponse("Alice", "alice_book"))
+            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        await Assert.ThrowsAsync<HttpRequestException>(() => provider.SearchAsync(CreateIndexer(), "Alice"));
+    }
+
+    [Fact]
+    public async Task SearchAsync_GutenbergScopesToAudioBooksAndKeepsAllM4bParts()
+    {
+        var queries = new List<string>();
+        var provider = CreateProvider(uri =>
+        {
+            if (IsAdvancedSearch(uri))
+            {
+                queries.Add(ReadQueryParameter(uri, "q"));
+                return Ok(CreateSearchResponse("Letters", "lettersgut"));
+            }
+
+            return Ok("""
+                {"files":[
+                  {"name":"m4b/part10.m4b","format":"Audiobook","size":"100"},
+                  {"name":"m4b/part2.m4b","format":"Audiobook","size":"250"},
+                  {"name":"m4b/part1.m4b","format":"Audiobook","size":"150"}
+                ]}
+                """);
+        });
+
+        var result = Assert.Single(await provider.SearchAsync(CreateIndexer("gutenberg"), "Letters"));
+        var query = Assert.Single(queries);
+        Assert.Contains("collection:gutenberg AND mediatype:audio", query);
+        Assert.Contains("rights:\"Public domain in the USA\"", query);
+        Assert.Contains("description:\"Book from Project Gutenberg\"", query);
+        Assert.Equal(500, result.Size);
+        Assert.Equal(3, result.Files);
+        Assert.Equal(["part1.m4b", "part2.m4b", "part10.m4b"],
+            result.DirectDownloadArtifacts.Select(file => file.FileName));
+    }
+
     [Fact]
     public async Task SearchAsync_MultiTrackItem_ReturnsCompleteRepresentations()
     {
@@ -192,10 +243,9 @@ public sealed class InternetArchiveSearchProviderTests : BaseTests
     }
 
     [Fact]
-    public async Task SearchAsync_SanitizedApostropheAndAuthorTerms_UsesBroadCollectionSearch()
+    public async Task SearchAsync_MixedTitleAndAuthor_RequiresEveryTermInTitleOrCreator()
     {
         // Given
-        const string expectedBroadQuery = "collection:librivoxaudio AND (Alices Adventures in Wonderland Lewis Carroll)";
         var capturedQueries = new List<string>();
         var provider = CreateProvider(uri =>
         {
@@ -203,7 +253,7 @@ public sealed class InternetArchiveSearchProviderTests : BaseTests
             {
                 var archiveQuery = ReadQueryParameter(uri, "q");
                 capturedQueries.Add(archiveQuery);
-                return archiveQuery == expectedBroadQuery
+                return archiveQuery.Contains("title:\"Alice's\"", StringComparison.Ordinal)
                     ? Ok(CreateSearchResponse("Alice's Adventures in Wonderland", "alices_adventures_1003"))
                     : Ok(CreateEmptySearchResponse());
             }
@@ -220,7 +270,11 @@ public sealed class InternetArchiveSearchProviderTests : BaseTests
         var results = await provider.SearchAsync(CreateIndexer(), "Alices Adventures in Wonderland Lewis Carroll");
 
         // Then
-        Assert.Contains(capturedQueries, query => query == expectedBroadQuery);
+        var mixed = Assert.Single(capturedQueries);
+        Assert.StartsWith("collection:librivoxaudio AND mediatype:audio AND ", mixed);
+        Assert.Contains("(title:\"Alices\" OR creator:\"Alices\" OR title:\"Alice's\" OR creator:\"Alice's\")", mixed);
+        Assert.Contains(" AND (title:\"Carroll\" OR creator:\"Carroll\")", mixed);
+        Assert.Equal(6, mixed.Split(" AND (").Length - 1);
         Assert.DoesNotContain(
             capturedQueries,
             query => query.Contains("title:(Alices Adventures in Wonderland Lewis Carroll)", StringComparison.OrdinalIgnoreCase)
@@ -353,7 +407,7 @@ public sealed class InternetArchiveSearchProviderTests : BaseTests
         // Then
         var query = Assert.Single(capturedQueries);
         Assert.StartsWith("collection:librivoxaudio AND", query, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("mediatype", query, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("texts", query, StringComparison.OrdinalIgnoreCase);
     }
 
     private static InternetArchiveSearchProvider CreateProvider(
