@@ -43,6 +43,49 @@ public sealed class AudiobookshelfApiClient(HttpClient httpClient) : IAudiobooks
         return libraries.Select(AudiobookshelfPayloadParser.ParseLibrary).ToList();
     }
 
+    public async Task<bool> IsItemRemovedAsync(
+        string url, string apiKey, Guid itemId, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(url, apiKey, HttpMethod.Get, $"api/items/{itemId:D}", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return true;
+        response.EnsureSuccessStatusCode();
+        return false;
+    }
+
+    public async Task<IReadOnlyList<AudioListing>> GetRemovalInventoryAsync(
+        string url, string apiKey, string libraryId, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(url, apiKey, HttpMethod.Get,
+            $"api/libraries/{Uri.EscapeDataString(libraryId)}/items?limit=0&minified=1", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var document = await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+        var root = document.RootElement;
+        var results = root.GetProperty("results");
+        if (results.GetArrayLength() == 0 || root.GetProperty("total").GetInt32() != results.GetArrayLength())
+            throw new InvalidDataException("Incomplete Audiobookshelf inventory.");
+
+        // Retain missing, invalid and non-playable entries. They still exist and must block removal.
+        var inventory = new Dictionary<Guid, AudioListing>();
+        foreach (var item in results.EnumerateArray())
+        {
+            var id = item.GetProperty("id").GetGuid();
+            var path = item.GetProperty("path").GetString();
+            if (id == Guid.Empty || string.IsNullOrWhiteSpace(path) || inventory.ContainsKey(id))
+                throw new InvalidDataException("Ambiguous Audiobookshelf inventory.");
+            var media = item.GetProperty("media");
+            var asin = media.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Object &&
+                meta.TryGetProperty("asin", out var value) ? value.GetString() : null;
+            var ready = (!item.TryGetProperty("isMissing", out var missing) || missing.ValueKind == JsonValueKind.False) &&
+                (!item.TryGetProperty("isInvalid", out var invalid) || invalid.ValueKind == JsonValueKind.False) &&
+                media.TryGetProperty("duration", out var duration) && duration.ValueKind == JsonValueKind.Number &&
+                duration.GetDouble() > 0;
+            inventory.Add(id, new AudioListing(id, path, asin,
+                ready && media.TryGetProperty("numAudioFiles", out var files) ? files.GetInt32() : 0));
+        }
+        return inventory.Values.ToArray();
+    }
+
     // Use one compact listing per library. Import preview fetches full details for each item.
     public async Task<IReadOnlyList<AudioListing>> GetAudioListingsAsync(
         string url, string apiKey, string libraryId, CancellationToken cancellationToken = default)

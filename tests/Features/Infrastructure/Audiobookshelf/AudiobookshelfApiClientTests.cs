@@ -361,6 +361,38 @@ public sealed class AudiobookshelfApiClientTests : BaseTests
             client.TestConnectionAsync("http://audiobookshelf:13378", "bad-token"));
     }
 
+    [Fact]
+    public async Task RemovalInventoryRejectsPartialPagesButIncludesMissingItems()
+    {
+        const string listing = """
+            {"id":"11111111-1111-1111-1111-111111111111","path":"/book","isMissing":true,"media":{}}
+            """;
+        var total = 2;
+        using var http = new HttpClient(new StubHttpMessageHandler(_ =>
+            JsonResponse($$"""{"total":{{total}},"results":[{{listing}}]}""")));
+        var client = new AudiobookshelfApiClient(http);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            client.GetRemovalInventoryAsync("https://example.test", "fixture", "library", default));
+        total = 1;
+        var all = await client.GetRemovalInventoryAsync("https://example.test", "fixture", "library", default);
+        Assert.Equal(0, Assert.Single(all).Tracks);
+    }
+
+    [Fact]
+    public async Task RemovalRequiresExplicitNotFound()
+    {
+        var status = HttpStatusCode.Forbidden;
+        using var http = new HttpClient(new StubHttpMessageHandler(_ => new HttpResponseMessage(status)));
+        var client = new AudiobookshelfApiClient(http);
+        var id = Guid.NewGuid();
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.IsItemRemovedAsync("https://example.test", "fixture", id, default));
+        status = HttpStatusCode.OK;
+        Assert.False(await client.IsItemRemovedAsync("https://example.test", "fixture", id, default));
+        status = HttpStatusCode.NotFound;
+        Assert.True(await client.IsItemRemovedAsync("https://example.test", "fixture", id, default));
+    }
+
     private static HttpResponseMessage JsonResponse(string json) =>
         new(HttpStatusCode.OK)
         {

@@ -82,6 +82,7 @@ public static class ListenarrWorkflowRegistration
         services.AddScoped<LibraryBulkEditWorkflow>();
         services.AddScoped<LibraryMoveWorkflow>();
         services.AddScoped<LibraryDeleteWorkflow>();
+        services.AddHostedService<Features.Audiobookshelf.AudiobookshelfRemovalWorker>();
         services.AddScoped<LibraryUpdateWorkflow>();
         services.AddScoped<LibraryIdentifierWorkflow>();
         services.AddScoped<LibraryPreviewPathWorkflow>();
