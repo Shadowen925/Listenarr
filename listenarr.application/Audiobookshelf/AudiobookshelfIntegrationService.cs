@@ -96,7 +96,9 @@ public sealed partial class AudiobookshelfIntegrationService(
         var existingAudiobooks = await audiobookRepository.GetLibraryAsync();
         var previews = new List<AudiobookshelfImportPreviewItem>(libraryItems.Count);
         var seenItemIds = new HashSet<string>(StringComparer.Ordinal);
-        var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+        var conflicts = mappedRoots.Count == 1
+            ? SharedAudioItems(libraryItems, library, mappedRoots[0].Path, cancellationToken)
+            : new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var item in libraryItems)
         {
@@ -144,13 +146,17 @@ public sealed partial class AudiobookshelfIntegrationService(
                     ? listenarrPath
                     : fileSystem.GetParentDirectory(audioPaths[0]) ?? root.Path;
 
-            var duplicate = IsDuplicate(item, libraryId, audioPaths, existingAudiobooks)
-                || !seenItemIds.Add(item.Id)
-                || audioPaths.Any(seenPaths.Contains);
-            foreach (var audioPath in audioPaths)
+            if (conflicts.Contains(item.Id))
             {
-                seenPaths.Add(audioPath);
+                previews.Add(CreateUnmatchedPreview(
+                    item, missingIdentifiers, AudiobookshelfImportFailureCategories.SharedAudio,
+                    "Multiple Audiobookshelf records reference the same audio file. Check listening progress before resolving duplicates in Audiobookshelf.",
+                    mappedItemPath, audioPaths));
+                continue;
             }
+
+            var duplicate = IsDuplicate(item, libraryId, audioPaths, existingAudiobooks)
+                || !seenItemIds.Add(item.Id);
 
             previews.Add(new AudiobookshelfImportPreviewItem(
                 item.Id,
@@ -214,6 +220,10 @@ public sealed partial class AudiobookshelfIntegrationService(
         var roots = await rootFolderRepository.GetAllAsync();
         var rootById = roots.ToDictionary(root => root.Id);
         var existingAudiobooks = await audiobookRepository.GetLibraryAsync();
+        var mappedRoots = roots.Where(r => r.AudiobookshelfLibraryId == request.LibraryId).ToList();
+        var conflicts = mappedRoots.Count == 1
+            ? SharedAudioItems(sourceItems, library, mappedRoots[0].Path, cancellationToken)
+            : new HashSet<string>(StringComparer.Ordinal);
         var importedItemIds = new HashSet<string>(StringComparer.Ordinal);
         var importedPaths = new HashSet<string>(StringComparer.Ordinal);
         var imported = 0;
@@ -246,6 +256,14 @@ public sealed partial class AudiobookshelfIntegrationService(
                     item.Status == AudiobookshelfImportMatchStatus.Duplicate
                         ? "skipped because it is already imported."
                         : "skipped because no safe in-place path match was available.");
+                continue;
+            }
+
+            if (mappedRoots.Count != 1 || root.Id != mappedRoots[0].Id || conflicts.Contains(source.Id))
+            {
+                skipped++;
+                Record(item, AudiobookshelfImportItemOutcome.Skipped,
+                    "skipped because the library mapping or audio file ownership is ambiguous.");
                 continue;
             }
 
@@ -415,6 +433,31 @@ public sealed partial class AudiobookshelfIntegrationService(
         }
 
         return settings;
+    }
+
+    // Check the full library before accepting any item, even when only one was selected.
+    private HashSet<string> SharedAudioItems(
+        IEnumerable<AudiobookshelfLibraryItem> items,
+        AudiobookshelfLibrary library,
+        string rootPath,
+        CancellationToken cancellationToken)
+    {
+        var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+        var conflicts = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var path in ResolveAudioPaths(item, library, rootPath))
+            {
+                if (!owners.TryAdd(path, item.Id) && owners[path] != item.Id)
+                {
+                    conflicts.Add(owners[path]);
+                    conflicts.Add(item.Id);
+                }
+            }
+        }
+
+        return conflicts;
     }
 
     private List<string> ResolveAudioPaths(

@@ -402,6 +402,41 @@ public sealed class AudiobookshelfIntegrationServiceTests : BaseTests
     }
 
     [Fact]
+    public async Task PreviewImportAsync_BlocksBothRecordsSharingAudio()
+    {
+        var fixture = new ImportFixture();
+        var other = fixture.Item with { Id = "another-record" };
+        fixture.Client.Setup(client => client.GetLibraryItemsAsync(
+                It.IsAny<string>(), It.IsAny<string>(), fixture.Library.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([fixture.Item, other]);
+
+        var preview = await fixture.Service.PreviewImportAsync(fixture.Library.Id);
+
+        Assert.Equal(2, preview.Items.Count);
+        Assert.All(preview.Items, item =>
+        {
+            Assert.Equal(AudiobookshelfImportMatchStatus.Unmatched, item.Status);
+            Assert.Equal("SharedAudio", item.FailureCategory);
+        });
+    }
+
+    [Fact]
+    public async Task ImportAsync_RechecksSharedAudioAfterPreview()
+    {
+        var fixture = new ImportFixture();
+        fixture.Client.SetupSequence(client => client.GetLibraryItemsAsync(
+                It.IsAny<string>(), It.IsAny<string>(), fixture.Library.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([fixture.Item])
+            .ReturnsAsync([fixture.Item, fixture.Item with { Id = "another-record" }]);
+
+        var result = await fixture.Service.ImportAsync(new AudiobookshelfImportRequest(
+            fixture.Library.Id, [fixture.Item.Id]));
+
+        Assert.Equal(1, result.SkippedCount);
+        fixture.AudiobookRepository.Verify(repository => repository.AddAsync(It.IsAny<Audiobook>()), Times.Never);
+    }
+
+    [Fact]
     public async Task PreviewImportAsync_MarksAlreadyImportedItemAsDuplicate()
     {
         var fixture = new ImportFixture();

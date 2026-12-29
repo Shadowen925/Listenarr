@@ -64,6 +64,20 @@ async function mountWithPreview(items: AudiobookshelfImportPreviewItem[]) {
 describe('Audiobookshelf import preview selection', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('isolates shared audio conflicts and shows the record ID alongside the path', async () => {
+    const shared = {
+      ...item(1, 'Unmatched'),
+      failureCategory: 'SharedAudio',
+      reason: 'Multiple records reference the same audio file.',
+    }
+    const wrapper = await mountWithPreview([shared, item(2)])
+    await wrapper.get('[data-testid="import-status-filter"]').setValue('SharedAudio')
+    expect(wrapper.text()).toContain(shared.reason)
+    expect(wrapper.text()).toContain('Record ID: ' + shared.itemId)
+    expect(wrapper.text()).not.toContain(item(2).title)
+    expect(wrapper.get('[data-testid="import-selected"]').attributes('disabled')).toBeDefined()
+  })
+
   it('selects nothing initially, including after a refresh', async () => {
     const wrapper = await mountWithPreview(Array.from({ length: 120 }, (_, i) => item(i)))
     expect(wrapper.get('[data-testid="selected-count"]').text()).toBe('0 selected')

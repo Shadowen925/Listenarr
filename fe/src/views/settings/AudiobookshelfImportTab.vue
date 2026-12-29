@@ -103,6 +103,7 @@
         <span>Matched: {{ matchedCount }}</span>
         <span>Unmatched: {{ unmatchedCount }}</span>
         <span>Duplicates: {{ duplicateCount }}</span>
+        <span v-if="sharedAudioCount">Records sharing audio files: {{ sharedAudioCount }}</span>
         <span>Missing ASIN/ISBN: {{ missingIdentifierCount }}</span>
       </div>
 
@@ -151,10 +152,11 @@
         </label>
         <label>
           Status
-          <select v-model="statusFilter">
+          <select v-model="statusFilter" data-testid="import-status-filter">
             <option value="All">All</option>
             <option value="Matched">Matched</option>
             <option value="Unmatched">Unmatched</option>
+            <option value="SharedAudio">Shared audio files</option>
             <option value="Duplicate">Duplicate</option>
             <option value="MissingIdentifiers">Missing ASIN/ISBN</option>
           </select>
@@ -202,7 +204,12 @@
               <td>{{ item.title }}</td>
               <td>{{ item.author || 'Unknown author' }}</td>
               <td :title="item.reason || undefined">{{ item.status }}</td>
-              <td>{{ item.listenarrPath || item.reason || '—' }}</td>
+              <td>
+                {{ item.listenarrPath || item.reason || '—' }}
+                <div v-if="item.failureCategory === 'SharedAudio'">
+                  {{ item.reason }} Record ID: {{ item.itemId }}
+                </div>
+              </td>
               <td>{{ item.missingIdentifiers ? 'Missing ASIN/ISBN' : 'Available' }}</td>
             </tr>
           </tbody>
@@ -550,16 +557,21 @@ const visibleSeriesNeedsUpdateCount = computed(
   () => filteredSeriesSyncItems.value.filter((item) => item.status === 'NeedsUpdate').length,
 )
 
+const sharedAudioCount = computed(
+  () => preview.value?.items.filter((item) => item.failureCategory === 'SharedAudio').length ?? 0,
+)
 const filteredItems = computed(() => {
   const needle = searchText.value.toLowerCase()
   return (preview.value?.items ?? []).filter((item) => {
-    if (statusFilter.value === 'MissingIdentifiers') {
+    if (statusFilter.value === 'SharedAudio') {
+      if (item.failureCategory !== 'SharedAudio') return false
+    } else if (statusFilter.value === 'MissingIdentifiers') {
       if (!item.missingIdentifiers) return false
     } else if (statusFilter.value !== 'All' && item.status !== statusFilter.value) {
       return false
     }
     if (!needle) return true
-    return [item.title, item.author, item.audiobookshelfPath, item.listenarrPath]
+    return [item.title, item.author, item.audiobookshelfPath, item.listenarrPath, item.itemId]
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(needle))
   })

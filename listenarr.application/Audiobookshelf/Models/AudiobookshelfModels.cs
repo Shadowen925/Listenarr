@@ -82,6 +82,7 @@ public static class AudiobookshelfImportFailureCategories
     public const string AmbiguousLibraryMapping = "AmbiguousLibraryMapping";
     public const string NoMappableAudioFiles = "NoMappableAudioFiles";
     public const string AudioFilesMissing = "AudioFilesMissing";
+    public const string SharedAudio = "SharedAudio";
     public const string Duplicate = "Duplicate";
 }
 
