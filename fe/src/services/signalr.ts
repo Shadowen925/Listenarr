@@ -24,6 +24,7 @@ import type {
 } from '@/types'
 import { sessionTokenManager } from '@/utils/sessionToken'
 import { setConnected, setLastError, setReconnectAttempts } from './signalrEvents'
+import { resetSearchActivity, updateSearchActivity } from './signalrEvents'
 import { logger } from '@/utils/logger'
 import { API_BASE_URL } from '@/services/apiBase'
 import { normalizeQueueSnapshot } from '@/utils/queueSnapshot'
@@ -259,6 +260,7 @@ class SignalRService {
         console.log('[SignalR] Connecting to:', sanitizeWebSocketUrlForLog(hubUrl))
       }
       this.connection = new WebSocket(hubUrl)
+      const socket = this.connection
 
       this.connection.onopen = () => {
         if (import.meta.env.DEV) {
@@ -293,6 +295,7 @@ class SignalRService {
       }
 
       this.connection.onmessage = (event) => {
+        if (this.connection !== socket) return
         this.handleMessage(event.data)
       }
 
@@ -304,6 +307,8 @@ class SignalRService {
       }
 
       this.connection.onclose = () => {
+        if (this.connection !== socket) return
+        resetSearchActivity()
         if (import.meta.env.DEV) {
           console.log('[SignalR] Connection closed')
         }
@@ -393,6 +398,9 @@ class SignalRService {
     }
 
     switch (target) {
+      case 'AutomaticSearchActivity':
+        updateSearchActivity(args[0])
+        break
       case 'DownloadUpdate':
         // Single or multiple download updates
         if (args && args[0]) {
@@ -604,6 +612,7 @@ class SignalRService {
   }
 
   disconnect() {
+    resetSearchActivity()
     this.stopPingInterval()
     if (this.connection) {
       this.connection.close()

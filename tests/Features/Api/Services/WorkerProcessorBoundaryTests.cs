@@ -341,12 +341,28 @@ namespace Listenarr.Tests.Features.Api.Services
             _services.AddSingleton(Mock.Of<IDownloadService>());
             Init();
 
+            var hub = new Mock<IHubContext<DownloadHub>>();
+            var client = new Mock<IClientProxy>();
+            hub.SetupGet(h => h.Clients.All).Returns(client.Object);
+            var activity = new AutomaticSearchActivity(
+                hub.Object, _provider.GetRequiredService<ILogger<AutomaticSearchActivity>>());
             var processor = new AutomaticSearchProcessor(
                 _provider.GetRequiredService<ILogger<AutomaticSearchProcessor>>(),
-                _provider.GetRequiredService<IServiceScopeFactory>());
+                _provider.GetRequiredService<IServiceScopeFactory>(),
+                activity);
 
             await processor.RunCycleAsync(CancellationToken.None);
 
+            var snapshots = client.Invocations
+                .Select(call => Assert.IsType<AutomaticSearchActivity.Snapshot>(((object?[])call.Arguments[1]!)[0]))
+                .ToArray();
+            Assert.Collection(snapshots,
+                started => Assert.Equal([audiobook.Id], started.AudiobookIds),
+                finished =>
+                {
+                    Assert.Empty(finished.AudiobookIds);
+                    Assert.Null(finished.QueuedId);
+                });
             searchService.Verify(service => service.SearchAsync(
                 It.IsAny<string>(),
                 It.IsAny<string?>(),

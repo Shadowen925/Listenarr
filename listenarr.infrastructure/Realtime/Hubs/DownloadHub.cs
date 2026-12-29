@@ -23,12 +23,13 @@ namespace Listenarr.Infrastructure.Realtime.Hubs
     /// <summary>
     /// SignalR hub for real-time download progress updates
     /// </summary>
-    public class DownloadHub(ILogger<DownloadHub> logger, IDownloadPushService pushService) : Hub
+    public class DownloadHub(ILogger<DownloadHub> logger, IDownloadPushService pushService, AutomaticSearchActivity activity) : Hub
     {
         public override async Task OnConnectedAsync()
         {
             logger.LogInformation("Client connected: {ConnectionId}", Context.ConnectionId);
             await base.OnConnectedAsync();
+            await activity.SendCurrentAsync(Clients.Caller);
         }
 
         public override async Task OnDisconnectedAsync(Exception? exception)

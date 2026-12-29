@@ -41,6 +41,9 @@ public sealed record AudiobookshelfSeriesMembership(
     string? SourceId = null,
     string? Asin = null);
 
+public sealed record AudioListing(Guid ItemId, string Path, string? Asin, int Tracks);
+public sealed record ListeningMatch(int AudiobookId, Guid ItemId, int Tracks);
+
 public sealed record AudiobookshelfLibraryItem(
     string Id,
     string Path,

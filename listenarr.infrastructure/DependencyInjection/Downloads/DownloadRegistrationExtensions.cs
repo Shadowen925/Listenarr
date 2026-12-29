@@ -57,6 +57,8 @@ internal static class DownloadRegistrationExtensions
         services.TryAddSingleton(TimeProvider.System);
 
         services.AddSingleton<IDownloadPushService, DownloadPushService>();
+        services.AddSingleton<AutomaticSearchActivity>();
+        services.AddSingleton<IAutomaticSearchActivity>(provider => provider.GetRequiredService<AutomaticSearchActivity>());
         services.AddScoped<IDownloadService, DownloadService>();
         services.AddScoped<DownloadTypeResolver>();
         services.AddScoped<DownloadClientSelector>();

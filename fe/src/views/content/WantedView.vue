@@ -139,7 +139,7 @@
                 <button
                   class="btn-icon"
                   @click="searchAudiobook(item)"
-                  :disabled="searching[item.id]"
+                  :disabled="isSearching(item.id) || hasActiveDownload(item)"
                   title="Automatic Search"
                 >
                   <PhRobot />
@@ -150,7 +150,7 @@
                 <button
                   class="btn-icon btn-danger-icon"
                   @click="markAsSkipped(item)"
-                  :disabled="searching[item.id]"
+                  :disabled="isSearching(item.id)"
                   title="Unmonitor Audiobook"
                 >
                   <PhX />
@@ -221,6 +221,7 @@ import {
 } from '@phosphor-icons/vue'
 import { logger } from '@/utils/logger'
 import { useDownloadsStore } from '@/stores/downloads'
+import { searchActivity } from '@/services/signalrEvents'
 import { useProtectedImages } from '@/composables/useProtectedImages'
 import { getPlaceholderUrl } from '@/utils/placeholder'
 
@@ -290,6 +291,19 @@ const getQualityProfileForAudiobook = (audiobook: Audiobook) => {
 
 const loading = computed(() => libraryStore.loading)
 const searching = ref<Record<number, boolean>>({})
+const isSearching = (id: number) =>
+  searching.value[id] || searchActivity.value.audiobookIds.includes(id)
+const queued = ref(new Set<number>())
+
+watch(searchActivity, async ({ queuedId }) => {
+  if (!queuedId || activeDownloadsByAudiobook.value.has(queuedId)) return
+  queued.value.add(queuedId)
+  try {
+    await downloadsStore.loadDownloads()
+  } finally {
+    queued.value.delete(queuedId)
+  }
+})
 const searchResults = ref<Record<number, string>>({})
 const showManualSearchModal = ref(false)
 const selectedAudiobook = ref<Audiobook | null>(null)
@@ -343,7 +357,9 @@ const wantedAudiobooks = computed(() => {
 // Categorize wanted audiobooks by their current search state
 const categorizedWanted = computed(() => {
   const all = wantedAudiobooks.value
-  const missingItems = all.filter((a) => !searching.value[a.id] && !searchResults.value[a.id])
+  const missingItems = all.filter(
+    (a) => !isSearching(a.id) && !hasActiveDownload(a) && !searchResults.value[a.id],
+  )
 
   return {
     all,
@@ -404,7 +420,7 @@ const activeDownloadsByAudiobook = computed(() => {
 })
 
 function hasActiveDownload(item: Audiobook): boolean {
-  return activeDownloadsByAudiobook.value.has(item.id)
+  return queued.value.has(item.id) || activeDownloadsByAudiobook.value.has(item.id)
 }
 
 function getActiveDownload(item: Audiobook): Download | undefined {
@@ -419,7 +435,7 @@ function getStatusClass(item: Audiobook): string {
   if (hasActiveDownload(item)) {
     return 'downloading'
   }
-  if (searching.value[item.id]) {
+  if (isSearching(item.id)) {
     return 'searching'
   }
   if (searchResults.value[item.id] && searchResults.value[item.id] !== 'Searching...') {
@@ -439,9 +455,11 @@ function getStatusText(item: Audiobook): string {
     if (download.status === 'Downloading') {
       return `Downloading (${displayPercent(download.progress)}%)`
     }
+    if (download.status === 'Processing') return 'Importing'
     return download.status
   }
-  if (searching.value[item.id]) {
+  if (queued.value.has(item.id)) return 'Queued'
+  if (isSearching(item.id)) {
     return 'Searching'
   }
   if (searchResults.value[item.id] && searchResults.value[item.id] !== 'Searching...') {
@@ -497,6 +515,7 @@ function handleDownloaded(result: SearchResult) {
 }
 
 const searchAudiobook = async (item: Audiobook) => {
+  if (isSearching(item.id) || hasActiveDownload(item)) return
   logger.debug('Searching audiobook:', item.title)
 
   searching.value[item.id] = true

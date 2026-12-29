@@ -15,7 +15,27 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
+
+type SearchActivity = { revision: number; audiobookIds: number[]; queuedId?: number | null }
+export const searchActivity = shallowRef<SearchActivity>({ revision: -1, audiobookIds: [] })
+
+export function updateSearchActivity(payload: unknown) {
+  const snapshot = payload as SearchActivity
+  if (
+    Number.isSafeInteger(snapshot?.revision) &&
+    snapshot.revision > searchActivity.value.revision &&
+    Array.isArray(snapshot.audiobookIds) &&
+    snapshot.audiobookIds.every(Number.isSafeInteger) &&
+    (snapshot.queuedId == null || Number.isSafeInteger(snapshot.queuedId))
+  ) {
+    searchActivity.value = snapshot
+  }
+}
+
+export function resetSearchActivity() {
+  searchActivity.value = { revision: -1, audiobookIds: [] }
+}
 
 // Reactive state for SignalR connection diagnostics and UI
 export const isConnected = ref<boolean>(false)

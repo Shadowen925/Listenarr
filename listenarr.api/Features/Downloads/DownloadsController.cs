@@ -268,6 +268,12 @@ public partial class DownloadsController : ControllerBase
         }
     }
 
+    [HttpGet("searching")]
+    [Listenarr.Api.Attributes.RequireAdminOrApiKey]
+    public ActionResult<int[]> Searching(
+        [FromServices] Listenarr.Application.Search.Contracts.IAutomaticSearchActivity activity) =>
+        Ok(activity.ActiveIds());
+
     /// <summary>
     /// Get all active downloads (Queued, Downloading, Processing, or ImportPending status).
     /// </summary>

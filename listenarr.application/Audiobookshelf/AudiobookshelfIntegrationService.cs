@@ -24,6 +24,35 @@ public sealed partial class AudiobookshelfIntegrationService(
         AudiobookshelfImportConnectionSettings settings) =>
         configurationService.SaveAudiobookshelfImportSettingsAsync(settings);
 
+    public async Task<IReadOnlyList<ListeningMatch>> GetListeningMatchesAsync(CancellationToken cancellationToken)
+    {
+        var connection = await GetRequiredConnectionAsync();
+        var roots = await rootFolderRepository.GetAllAsync();
+        var libraries = await client.GetLibrariesAsync(connection.Url, connection.ApiKey!, cancellationToken);
+        var books = (await audiobookRepository.GetLibraryAsync())
+            .Where(b => !string.IsNullOrWhiteSpace(b.BasePath))
+            .ToLookup(b => Path.TrimEndingDirectorySeparator(b.BasePath!), StringComparer.Ordinal);
+        var matches = new List<ListeningMatch>();
+        foreach (var library in libraries.Where(l => l.MediaType == "book"))
+        {
+            var mapped = roots.Where(r => r.AudiobookshelfLibraryId == library.Id).ToList();
+            if (mapped.Count != 1) continue;
+            var items = await client.GetAudioListingsAsync(connection.Url, connection.ApiKey!, library.Id, cancellationToken);
+            foreach (var item in items)
+            {
+                if (!AudiobookshelfPathMapper.TryMapPath(item.Path, library.FolderPaths, mapped[0].Path, out var path))
+                    continue;
+                var candidates = books[Path.TrimEndingDirectorySeparator(path)].ToList();
+                if (candidates.Count != 1) continue;
+                var book = candidates[0];
+                if (!string.IsNullOrWhiteSpace(item.Asin) && !string.IsNullOrWhiteSpace(book.Asin)
+                    && !string.Equals(book.Asin, item.Asin, StringComparison.OrdinalIgnoreCase)) continue;
+                matches.Add(new ListeningMatch(book.Id, item.ItemId, item.Tracks));
+            }
+        }
+        return matches.GroupBy(x => x.AudiobookId).Where(g => g.Count() == 1).Select(g => g.Single()).ToList();
+    }
+
     public async Task TestConnectionAsync(CancellationToken cancellationToken = default)
     {
         var connection = await GetRequiredConnectionAsync();

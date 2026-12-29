@@ -17,6 +17,9 @@ public interface IAudiobookshelfClient
         string libraryId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<AudioListing>> GetAudioListingsAsync(
+        string url, string apiKey, string libraryId, CancellationToken cancellationToken = default);
+
     Task TriggerLibraryScanAsync(
         string url,
         string apiKey,

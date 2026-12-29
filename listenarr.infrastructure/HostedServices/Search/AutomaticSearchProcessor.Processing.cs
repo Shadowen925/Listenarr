@@ -89,6 +89,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
                 return 0;
             }
 
+            await using var activity = _activity == null ? null : await _activity.StartAsync(audiobook.Id);
             // Build search query
             var searchQueries = _resultClassifier.BuildSearchQueries(audiobook);
             var searchQuery = searchQueries.FirstOrDefault() ?? string.Empty;
@@ -363,6 +364,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
                         return 0;
                     }
 
+                    if (activity != null) activity.Queued = true;
                     if (quickAddOperation != null)
                     {
                         var submittedDownload = await downloadRepository.GetByIdAsync(downloadId);

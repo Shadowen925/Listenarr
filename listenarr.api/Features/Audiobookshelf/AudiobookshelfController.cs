@@ -22,6 +22,27 @@ public sealed class AudiobookshelfController(
         "image/avif"
     };
 
+    [HttpGet("availability")]
+    public async Task<ActionResult<IReadOnlyList<ListeningMatch>>> Availability(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await integrationService.GetListeningMatchesAsync(cancellationToken));
+        }
+        catch (HttpRequestException)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway);
+        }
+        catch (InvalidOperationException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway);
+        }
+    }
+
     [HttpGet("settings")]
     public async Task<ActionResult<AudiobookshelfImportConnectionSettings>> GetSettings()
     {

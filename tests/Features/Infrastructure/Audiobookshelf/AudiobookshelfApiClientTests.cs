@@ -11,6 +11,27 @@ namespace Listenarr.Tests.Features.Infrastructure.Audiobookshelf;
 public sealed class AudiobookshelfApiClientTests : BaseTests
 {
     [Fact]
+    public async Task AudioListings_OnlyIncludeAvailableAudioWithoutPerItemRequests()
+    {
+        var calls = 0;
+        using var http = new HttpClient(new StubHttpMessageHandler(request =>
+        {
+            calls++;
+            Assert.Equal("/api/libraries/test/items?limit=0&minified=1", request.RequestUri!.PathAndQuery);
+            return JsonResponse("""
+                {"results":[
+                  {"id":"11111111-1111-1111-1111-111111111111","path":"/a","media":{"numAudioFiles":1,"duration":12,"metadata":{"asin":"B000000001"}}},
+                  {"id":"22222222-2222-2222-2222-222222222222","path":"/b","isMissing":true,"media":{"numAudioFiles":2,"duration":3}},
+                  {"id":"33333333-3333-3333-3333-333333333333","path":"/c","media":{"numAudioFiles":0,"duration":0}}
+                ]}
+                """);
+        }));
+        var listings = await new AudiobookshelfApiClient(http).GetAudioListingsAsync("https://example.test", "fixture", "test");
+        Assert.Equal("B000000001", Assert.Single(listings).Asin);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task GetLibrariesAsync_UsesBearerAuthenticationAndParsesLibraryFolders()
     {
         string? authorizationScheme = null;

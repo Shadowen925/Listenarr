@@ -15,7 +15,8 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import { resetSearchActivity, updateSearchActivity } from '@/services/signalrEvents'
 import { setActivePinia, createPinia } from 'pinia'
 import { describe, it, beforeEach, expect, vi } from 'vitest'
 import WantedView from '@/views/content/WantedView.vue'
@@ -36,6 +37,7 @@ vi.mock('@/services/api', () => ({
 
 describe('WantedView image recache behavior', () => {
   beforeEach(() => {
+    resetSearchActivity()
     const pinia = createPinia()
     setActivePinia(pinia)
     vi.clearAllMocks()
@@ -52,6 +54,53 @@ describe('WantedView image recache behavior', () => {
         dispatchEvent: vi.fn(),
       })),
     )
+  })
+
+  it('tracks automatic searches across navigation, unsuccessful searches and reconnects', async () => {
+    const library = useLibraryStore()
+    library.audiobooks = [
+      { id: 917, title: 'Tracked', monitored: true, files: [] },
+    ] as typeof library.audiobooks
+    const { signalRService } =
+      await vi.importActual<typeof import('@/services/signalr')>('@/services/signalr')
+    const socket = signalRService as unknown as { handleMessage: (message: string) => void }
+    socket.handleMessage(
+      JSON.stringify({
+        type: 1,
+        target: 'AutomaticSearchActivity',
+        arguments: [{ revision: 4, audiobookIds: [917] }],
+      }) + '\x1e',
+    )
+    const wrapper = mount(WantedView)
+    await flushPromises()
+    const status = () => wrapper.get('.status-badge').text()
+    expect(status()).toBe('Searching')
+    expect(wrapper.get('[title="Automatic Search"]').attributes('disabled')).toBeDefined()
+    updateSearchActivity({ revision: 5, audiobookIds: [] })
+    updateSearchActivity({ revision: 4, audiobookIds: [917] })
+    await flushPromises()
+    expect(status()).toBe('Missing')
+    resetSearchActivity()
+    updateSearchActivity({ revision: 1, audiobookIds: [917] })
+    await flushPromises()
+    expect(status()).toBe('Searching')
+    const store = useDownloadsStore()
+    store.loadDownloads = vi.fn(async () => {
+      store.downloads = [
+        { id: 'active', audiobookId: 917, status: 'Downloading', progress: 42 },
+      ] as typeof store.downloads
+    })
+    updateSearchActivity({ revision: 2, audiobookIds: [], queuedId: 917 })
+    await flushPromises()
+    expect(status()).toBe('Downloading (42%)')
+    expect(store.loadDownloads).toHaveBeenCalledOnce()
+    store.downloads = [{ ...store.downloads[0]!, status: 'Processing' }]
+    await flushPromises()
+    expect(status()).toBe('Importing')
+    library.audiobooks = [{ ...library.audiobooks[0]!, wanted: false }]
+    await flushPromises()
+    expect(wrapper.find('.status-badge').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('calls ensureImageCached for visible wanted items on mount', async () => {

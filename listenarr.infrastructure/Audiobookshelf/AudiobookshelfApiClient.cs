@@ -43,6 +43,33 @@ public sealed class AudiobookshelfApiClient(HttpClient httpClient) : IAudiobooks
         return libraries.Select(AudiobookshelfPayloadParser.ParseLibrary).ToList();
     }
 
+    // Use one compact listing per library. Import preview fetches full details for each item.
+    public async Task<IReadOnlyList<AudioListing>> GetAudioListingsAsync(
+        string url, string apiKey, string libraryId, CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(url, apiKey, HttpMethod.Get,
+            $"api/libraries/{Uri.EscapeDataString(libraryId)}/items?limit=0&minified=1", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var document = await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+        var result = new List<AudioListing>();
+        foreach (var item in AudiobookshelfPayloadParser.GetArray(document.RootElement, "results", "items"))
+        {
+            if (!item.TryGetProperty("id", out var id) || !id.TryGetGuid(out var guid) || guid == Guid.Empty ||
+                !item.TryGetProperty("path", out var path) || string.IsNullOrWhiteSpace(path.GetString()) ||
+                (item.TryGetProperty("isMissing", out var missing) && missing.ValueKind != JsonValueKind.False) ||
+                (item.TryGetProperty("isInvalid", out var invalid) && invalid.ValueKind != JsonValueKind.False) ||
+                !item.TryGetProperty("media", out var media) || media.ValueKind != JsonValueKind.Object ||
+                !media.TryGetProperty("numAudioFiles", out var files) || !files.TryGetInt32(out var count) || count < 1 ||
+                !media.TryGetProperty("duration", out var duration) || !duration.TryGetDouble(out var seconds) || seconds <= 0)
+                continue;
+            var asin = media.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Object &&
+                meta.TryGetProperty("asin", out var value) ? value.GetString() : null;
+            result.Add(new AudioListing(guid, path.GetString()!, asin, count));
+        }
+        return result;
+    }
+
     public async Task<IReadOnlyList<AudiobookshelfLibraryItem>> GetLibraryItemsAsync(
         string url,
         string apiKey,

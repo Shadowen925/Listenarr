@@ -9,6 +9,8 @@ public interface IAudiobookshelfIntegrationService
     Task<AudiobookshelfImportConnectionSettings> SaveConnectionSettingsAsync(
         AudiobookshelfImportConnectionSettings settings);
 
+    Task<IReadOnlyList<ListeningMatch>> GetListeningMatchesAsync(CancellationToken cancellationToken);
+
     Task TestConnectionAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<AudiobookshelfLibrary>> GetLibrariesAsync(

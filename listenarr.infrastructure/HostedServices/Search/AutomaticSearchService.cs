@@ -59,13 +59,16 @@ namespace Listenarr.Infrastructure.HostedServices.Search
         private readonly ILogger<AutomaticSearchProcessor> _logger;
         private readonly IServiceScopeFactory _serviceScopeFactory;
         private readonly AutomaticSearchResultClassifier _resultClassifier;
+        private readonly AutomaticSearchActivity? _activity;
         private readonly AutomaticSearchQualityEvaluator _qualityEvaluator;
         private readonly AutomaticSearchDownloadClientSelector _downloadClientSelector;
 
         public AutomaticSearchProcessor(
             ILogger<AutomaticSearchProcessor> logger,
-            IServiceScopeFactory serviceScopeFactory)
+            IServiceScopeFactory serviceScopeFactory,
+            AutomaticSearchActivity? activity = null)
         {
+            _activity = activity;
             _logger = logger;
             _serviceScopeFactory = serviceScopeFactory;
             _resultClassifier = new AutomaticSearchResultClassifier(_logger);
