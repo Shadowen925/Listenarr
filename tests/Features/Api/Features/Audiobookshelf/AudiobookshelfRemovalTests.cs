@@ -1,10 +1,13 @@
+using Listenarr.Tests.Common;
 using Listenarr.Api.Features.Audiobookshelf;
 using Listenarr.Application.Audiobookshelf.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Listenarr.Tests.Features.Api.Features.Audiobookshelf;
 
-public sealed class AudiobookshelfRemovalTests
+[Trait("Name", nameof(AudiobookshelfRemovalTests))]
+[Trait("Category", "Audiobookshelf")]
+public sealed class AudiobookshelfRemovalTests : BaseTests
 {
     private static readonly string Root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "removal-test"));
     private static readonly AudiobookshelfLibrary Library = new("library", "Books", "book", ["/books"]);

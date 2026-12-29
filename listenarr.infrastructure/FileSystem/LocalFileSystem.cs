@@ -43,6 +43,20 @@ public sealed class LocalFileSystem : IFileSystem
 
     public byte[] ReadAllBytes(string path) => File.ReadAllBytes(path);
 
+    public void WriteAllTextAtomically(string path, string contents)
+    {
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, contents);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
+
     public void WriteAllText(string path, string contents) => File.WriteAllText(path, contents);
 
     public void DeleteFile(string path) => File.Delete(path);

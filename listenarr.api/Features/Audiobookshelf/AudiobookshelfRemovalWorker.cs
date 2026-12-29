@@ -103,17 +103,18 @@ internal sealed class AudiobookshelfRemovalWorker(
         return ++_misses >= 3;
     }
 
-    private async Task CheckAsync(IServiceProvider services, CancellationToken token)
+    internal async Task CheckAsync(IServiceProvider services, CancellationToken token)
     {
+        var fs = services.GetRequiredService<IFileSystem>();
         var config = services.GetRequiredService<IApplicationPathService>().ConfigRootPath;
         var enable = Path.Combine(config, "audiobookshelf-removals.txt");
         var state = Path.Combine(config, "audiobookshelf-removals.json");
-        if (!File.Exists(enable))
+        if (!fs.FileExists(enable))
         {
             Reset();
             return;
         }
-        var libraryId = (await File.ReadAllTextAsync(enable, token)).Trim();
+        var libraryId = (fs.ReadAllText(enable)).Trim();
         if (!Guid.TryParse(libraryId, out _)) throw new InvalidDataException();
         var connection = await services.GetRequiredService<IConfigurationService>()
             .GetAudiobookshelfImportSettingsAsync(true);
@@ -131,8 +132,8 @@ internal sealed class AudiobookshelfRemovalWorker(
             RootId = root.Id,
             root.Path
         });
-        var baseline = File.Exists(state)
-            ? JsonSerializer.Deserialize<Baseline>(await File.ReadAllTextAsync(state, token)) : null;
+        var baseline = fs.FileExists(state)
+            ? JsonSerializer.Deserialize<Baseline>(fs.ReadAllText(state)) : null;
         var previous = baseline?.Mapping == mapping ? baseline.Links : [];
         var items = await client.GetRemovalInventoryAsync(connection.Url, connection.ApiKey, libraryId, token);
         var books = await services.GetRequiredService<IAudiobookRepository>().GetLibraryAsync();
@@ -158,7 +159,7 @@ internal sealed class AudiobookshelfRemovalWorker(
             var result = await services.GetRequiredService<LibraryDeleteWorkflow>()
                 .RemoveFromShelfAsync(link.BookId, async b =>
                 {
-                    if (!SameBook(link, b) || (await File.ReadAllTextAsync(enable, token)).Trim() != libraryId)
+                    if (!SameBook(link, b) || (fs.ReadAllText(enable)).Trim() != libraryId)
                         return false;
                     var active = await downloads.GetActiveAudiobookIdsAsync(
                     [
@@ -174,9 +175,7 @@ internal sealed class AudiobookshelfRemovalWorker(
         }
         if (!previous.SequenceEqual(current))
         {
-            var temp = state + ".tmp";
-            await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(new Baseline(mapping, current)), token);
-            File.Move(temp, state, true);
+            fs.WriteAllTextAtomically(state, JsonSerializer.Serialize(new Baseline(mapping, current)));
         }
         if (!_reported)
         {

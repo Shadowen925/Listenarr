@@ -24,6 +24,7 @@ public interface IFileSystem
     bool IsReparsePoint(string path);
     string ReadAllText(string path);
     byte[] ReadAllBytes(string path);
+    void WriteAllTextAtomically(string path, string contents);
     void WriteAllText(string path, string contents);
     void DeleteFile(string path);
     void CreateDirectory(string path);
