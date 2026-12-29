@@ -23,6 +23,18 @@ namespace Listenarr.Tests.Features.Infrastructure.Images.Cache
     [Trait("Category", "Cache")]
     public class ImageCacheServiceTests : BaseTests
     {
+        [Theory]
+        [InlineData("iVBORw0KGgoAAAANSUhEUgAAAAwAAAAXCAIAAACwBjnoAAAAEUlEQVR42mNgGAWjYBRQEQAAA1MAAe2twv8AAAAASUVORK5CYII=")]
+        [InlineData("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAXAAwDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJ/AAAB//9k=")]
+        [InlineData("R0lGODdhDAAXAIEAAAAAAAAAAAAAAAAAACwAAAAADAAXAAAIHQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFiwEBADs=")]
+        [InlineData("UklGRjAAAABXRUJQVlA4ICQAAACwAgCdASoMABcAPm0skUWkIqGYBABABsS0gAA9kAAA/vucwAA=")]
+        public void CoverDimensions_RecognizePngJpegGifAndWebP(string encoded)
+        {
+            var size = Listenarr.Infrastructure.Images.Validation.CoverImageProbe.Measure(Convert.FromBase64String(encoded));
+            Assert.Equal(12, size?.Width);
+            Assert.Equal(23, size?.Height);
+        }
+
         [Fact]
         public async Task MoveToAuthorLibraryStorageAsync_UsesApplicationPathServiceCachePaths()
         {

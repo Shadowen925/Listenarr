@@ -26,7 +26,7 @@
     <PackageReference Include="Polly" />
     <PackageReference Include="BencodeNET" />
     <PackageReference Include="TagLibSharp" />
-    <PackageReference Include="SixLabors.ImageSharp" />
+    <PackageReference Include="MetadataExtractor" />
   </ItemGroup>
 
   <ItemGroup>

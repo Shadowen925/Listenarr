@@ -16,7 +16,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
+using Listenarr.Infrastructure.Images.Validation;
 
 namespace Listenarr.Infrastructure.Images.Cache
 {
@@ -99,8 +99,8 @@ namespace Listenarr.Infrastructure.Images.Cache
 
             try
             {
-                var info = Image.Identify(data);
-                if (info != null && (info.Width <= 1 || info.Height <= 1))
+                var info = CoverImageProbe.Measure(data);
+                if (info is { Width: <= 1 } or { Height: <= 1 })
                     return true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)

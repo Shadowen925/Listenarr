@@ -59,7 +59,7 @@ internal static class MetadataRegistrationExtensions
         services.AddSingleton<IHtmlTextExtractor, HtmlAgilityPackTextExtractor>();
         services.AddSingleton<IAudibleAuthorPageParser, HtmlAgilityPackAudibleAuthorPageParser>();
         services.AddScoped<IAudioTagWriter, TagLibAudioTagWriter>();
-        services.AddHttpClient<ICoverImageProbe, ImageSharpCoverImageProbe>();
+        services.AddHttpClient<ICoverImageProbe, CoverImageProbe>();
         services.AddHttpClient<ImageCacheService>()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
             {

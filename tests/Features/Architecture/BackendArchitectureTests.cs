@@ -403,6 +403,7 @@ public sealed class BackendArchitectureTests : BaseTests
             "Microsoft.AspNetCore",
             "HtmlAgilityPack",
             "SixLabors.ImageSharp",
+            "MetadataExtractor",
             "TagLibSharp",
             "BencodeNET",
             "SharpCompress"
@@ -424,6 +425,7 @@ public sealed class BackendArchitectureTests : BaseTests
                 "Microsoft.EntityFrameworkCore.Sqlite",
                 "HtmlAgilityPack",
                 "SixLabors.ImageSharp",
+                "MetadataExtractor",
                 "TagLibSharp",
                 "Polly",
                 "Microsoft.Extensions.Http.Polly"

@@ -17,19 +17,43 @@
  */
 
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
+using MetadataExtractor;
+using MetadataExtractor.Formats.Gif;
+using MetadataExtractor.Formats.Jpeg;
+using MetadataExtractor.Formats.Png;
+using MetadataExtractor.Formats.WebP;
 
 namespace Listenarr.Infrastructure.Images.Validation
 {
-    public class ImageSharpCoverImageProbe : ICoverImageProbe
+    public class CoverImageProbe : ICoverImageProbe
     {
         private readonly HttpClient _httpClient;
-        private readonly ILogger<ImageSharpCoverImageProbe> _logger;
+        private readonly ILogger<CoverImageProbe> _logger;
 
-        public ImageSharpCoverImageProbe(HttpClient httpClient, ILogger<ImageSharpCoverImageProbe> logger)
+        public CoverImageProbe(HttpClient httpClient, ILogger<CoverImageProbe> logger)
         {
             _httpClient = httpClient;
             _logger = logger;
+        }
+
+        internal static ImageDimensions? Measure(byte[] data)
+        {
+            using var stream = new MemoryStream(data, writable: false);
+            foreach (var directory in ImageMetadataReader.ReadMetadata(stream))
+            {
+                var (widthTag, heightTag) = directory switch
+                {
+                    JpegDirectory => (JpegDirectory.TagImageWidth, JpegDirectory.TagImageHeight),
+                    PngDirectory => (PngDirectory.TagImageWidth, PngDirectory.TagImageHeight),
+                    GifHeaderDirectory => (GifHeaderDirectory.TagImageWidth, GifHeaderDirectory.TagImageHeight),
+                    WebPDirectory => (WebPDirectory.TagImageWidth, WebPDirectory.TagImageHeight),
+                    _ => (-1, -1)
+                };
+                if (widthTag >= 0 && directory.TryGetInt32(widthTag, out var width) &&
+                    directory.TryGetInt32(heightTag, out var height) && width > 0 && height > 0)
+                    return new ImageDimensions(width, height);
+            }
+            return null;
         }
 
         public async Task<ImageDimensions?> ProbeAsync(string url, CancellationToken cancellationToken = default)
@@ -40,9 +64,7 @@ namespace Listenarr.Infrastructure.Images.Validation
                 if (!resp.IsSuccessStatusCode)
                     return null;
 
-                using var ms = new MemoryStream(await resp.Content.ReadAsByteArrayAsync(cancellationToken));
-                using var img = Image.Load(ms);
-                return img.Height == 0 ? null : new ImageDimensions(img.Width, img.Height);
+                return Measure(await resp.Content.ReadAsByteArrayAsync(cancellationToken));
             }
             catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
             {
