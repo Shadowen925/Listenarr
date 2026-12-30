@@ -25,6 +25,76 @@ public sealed class AudioBookBayDirectTests : BaseTests
             new(new DelegatingHandlerMock((request, _) => Task.FromResult(respond(request))));
     }
 
+    [Theory]
+    [InlineData("Written by <a>O. Henry</a><br>Read by Jane Doe", "O. Henry", "Jane Doe")]
+    [InlineData("Shared by O. Henry<br>Keywords: O. Henry", "", null)]
+    [InlineData("Written by A. Writer<br>Written by B. Writer", "", null)]
+    public async Task DirectSearch_UsesOnlyExplicitCredits(string content, string author, string? narrator)
+    {
+        var direct = new AudioBookBayDirect(new Factory(_ => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent($"""
+                <div class="post"><div class="postTitle"><h2><a href="/abss/gift/">The Gift</a></h2></div>
+                <div class="postContent">{content}</div></div>
+                """)
+        }), TimeProvider.System, NullLogger<AudioBookBayDirect>.Instance);
+        var result = Assert.Single((await direct.TrySearchAsync(Feed(), "Henry Gift", default))!);
+        Assert.Equal(author, result.Artist);
+        Assert.Equal(narrator, result.Narrator);
+    }
+
+    [Theory]
+    [InlineData("gift", 200, "O. Henry")]
+    [InlineData("other", 200, "")]
+    [InlineData("gift", 503, "")]
+    public async Task DirectSearch_DetailMustBelongToExactListing(string slug, int status, string author)
+    {
+        var calls = 0;
+        var direct = new AudioBookBayDirect(new Factory(request =>
+        {
+            calls++;
+            var search = request.RequestUri!.AbsolutePath == "/";
+            return new(search ? HttpStatusCode.OK : (HttpStatusCode)status)
+            {
+                Content = new StringContent($"""
+                    <div class="post"><div class="postTitle"><h2><a href="/abss/{(search ? "gift" : slug)}/">The Gift</a></h2></div>
+                    <div class="postContent">{(search ? "MP3" : "Written by O. Henry")}</div></div>
+                    """)
+            };
+        }), TimeProvider.System, NullLogger<AudioBookBayDirect>.Instance);
+        var result = Assert.Single((await direct.TrySearchAsync(Feed(), "the gift", default))!);
+        Assert.Equal(2, calls);
+        Assert.Equal(author, result.Artist);
+    }
+
+    [Fact]
+    public async Task BackupDeadline_IsReportedAsTimeout()
+    {
+        using var http = new HttpClient(new DelegatingHandlerMock(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage();
+        }));
+        var provider = new TorznabNewznabSearchProvider(http, NullLogger<TorznabNewznabSearchProvider>.Instance)
+        { BackupTimeout = TimeSpan.FromMilliseconds(75) };
+        await Assert.ThrowsAsync<TimeoutException>(() => provider.SearchAsync(Feed(), "Book"));
+    }
+
+    [Fact]
+    public async Task Backup_UsesAuthorAttributeInsteadOfUploaderForTitleOnlyResult()
+    {
+        using var http = new HttpClient(new DelegatingHandlerMock((_, _) => Task.FromResult(new HttpResponseMessage
+        {
+            Content = new StringContent("""
+                <rss xmlns:t="http://torznab.com/schemas/2015/feed"><channel><item>
+                <title>The Gift</title><link>magnet:?xt=1</link><author>Uploader</author>
+                <t:attr name="author" value="O. Henry"/></item></channel></rss>
+                """)
+        })));
+        var provider = new TorznabNewznabSearchProvider(http, NullLogger<TorznabNewznabSearchProvider>.Instance);
+        Assert.Equal("O. Henry", Assert.Single(await provider.SearchAsync(Feed(), "Book")).Artist);
+    }
+
     [Fact]
     public async Task DirectSearch_OnlyAllowsSiteListingsAndResolvesSelectedBook()
     {

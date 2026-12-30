@@ -6,7 +6,7 @@ namespace Listenarr.Application.Downloads.Stalls;
 /// </summary>
 public sealed class StalledReleaseSearch(
     string downloadId,
-    Func<string, CancellationToken, Task<List<IndexerSearchResult>>> search,
+    Func<string, SearchRequest, Task<List<IndexerSearchResult>>> search,
     TimeProvider clock) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
@@ -38,7 +38,7 @@ public sealed class StalledReleaseSearch(
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _stop.Token);
         budget.CancelAfter(TimeSpan.FromSeconds(65));
-        var results = await search(query, budget.Token);
+        var results = await search(query, Summary.CreateRequest(budget.Token));
         budget.Token.ThrowIfCancellationRequested();
         return results;
     }

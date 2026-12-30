@@ -27,6 +27,7 @@ namespace Listenarr.Infrastructure.Search.Providers.Torznab;
 public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
 {
     private readonly TorznabRequests _requests;
+    internal TimeSpan BackupTimeout { get; init; } = TimeSpan.FromSeconds(20);
     private readonly AudioBookBayDirect? _direct;
     private readonly HttpClient _httpClient;
     private readonly ILogger<TorznabNewznabSearchProvider> _logger;
@@ -63,7 +64,19 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
             {
                 return listings;
             }
-            var xmlContent = await _requests.FetchAsync(url, () => FetchAsync(url, indexer, token), token);
+            using var backup = AudioBookBayDirect.Enabled(indexer)
+                ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+            backup?.CancelAfter(BackupTimeout);
+            var fetchToken = backup?.Token ?? token;
+            string xmlContent;
+            try
+            {
+                xmlContent = await _requests.FetchAsync(url, () => FetchAsync(url, indexer, fetchToken), fetchToken);
+            }
+            catch (OperationCanceledException) when (backup?.IsCancellationRequested == true && !token.IsCancellationRequested)
+            {
+                throw new TimeoutException("AudioBook Bay backup timed out.");
+            }
 
             // Parse Torznab/Newznab XML response
             var results = await ParseTorznabResponseAsync(xmlContent, indexer, token);

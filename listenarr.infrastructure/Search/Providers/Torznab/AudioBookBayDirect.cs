@@ -65,6 +65,8 @@ public sealed partial class AudioBookBayDirect(
                 var results = Parse(document, indexer);
                 if (results.Count > 0)
                 {
+                    await TryReadCreditsAsync(results, query, deadline.Token);
+                    token.ThrowIfCancellationRequested();
                     logger.LogInformation("AudioBook Bay direct returned {Count} listings", results.Count);
                     return results;
                 }
@@ -127,7 +129,7 @@ public sealed partial class AudioBookBayDirect(
 
             var info = string.Join(" ", post.Descendants().Where(n => n.NodeType == HtmlNodeType.Text).Select(Text));
             var format = FormatPattern().Match(info).Groups[1].Value;
-            results.Add(new IndexerSearchResult
+            var listing = new IndexerSearchResult
             {
                 Id = url.AbsoluteUri,
                 Title = Text(link),
@@ -140,10 +142,67 @@ public sealed partial class AudioBookBayDirect(
                 IndexerImplementation = Implementation,
                 ResultUrl = url.AbsoluteUri,
                 TorrentUrl = url.AbsoluteUri
-            });
+            };
+            ReadCredits(post, listing);
+            results.Add(listing);
         }
         return results;
     }
+
+    private static void ReadCredits(HtmlNode post, IndexerSearchResult result)
+    {
+        var content = post.Descendants("div").FirstOrDefault(n => n.HasClass("postContent"));
+        if (content == null) return;
+
+        // Only accept labeled lines in this listing. Never treat a sharer or tags as an author.
+        var lines = string.Concat(content.Descendants().Select(n => n.Name is "br" or "p" ? "\n"
+            : n.NodeType == HtmlNodeType.Text ? WebUtility.HtmlDecode(n.InnerText) : ""))
+            .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var credits = lines.Select(line => Byline().Match(line)).Where(m => m.Success).ToList();
+        if (credits.Count == 1)
+        {
+            result.Artist = credits[0].Groups["name"].Value;
+        }
+        var readers = lines.Select(line => Reader().Match(line)).Where(m => m.Success).ToList();
+        if (readers.Count == 1)
+        {
+            result.Narrator = readers[0].Groups["name"].Value;
+        }
+    }
+
+    // A single exact title may lack a byline in the search preview. Stay inside the
+    // original deadline and retain every search hit even if the optional page fails.
+    private async Task TryReadCreditsAsync(List<IndexerSearchResult> results, string query, CancellationToken token)
+    {
+        var matches = results.Where(r => r.Title.Equals(query.Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        if (matches.Count != 1 || !string.IsNullOrWhiteSpace(matches[0].Artist)) return;
+        var result = matches[0];
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            var page = await GetPageAsync(new Uri(result.Id), budget.Token);
+            var posts = page.DocumentNode.Descendants("div").Where(n => n.HasClass("post")).Take(2).ToList();
+            if (posts.Count != 1) return;
+            var heading = posts[0].SelectSingleNode(".//div[contains(@class,'postTitle')]//h2/a[@href]");
+            if (heading != null && Text(heading).Equals(result.Title, StringComparison.OrdinalIgnoreCase)
+                && Uri.TryCreate(Origin, heading.GetAttributeValue("href", ""), out var link)
+                && link.AbsoluteUri == result.Id)
+            {
+                ReadCredits(posts[0], result);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidDataException or RegexMatchTimeoutException)
+        {
+            logger.LogDebug("Listing credits unavailable ({Failure})", ex.GetType().Name);
+        }
+    }
+
+    [GeneratedRegex(@"^Written by[:\s]+(?<name>[\p{L}\p{M} .'\u2019-]{2,100})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex Byline();
+
+    [GeneratedRegex(@"^(?:Read|Narrated) by[:\s]+(?<name>[\p{L}\p{M} .'\u2019-]{2,100})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex Reader();
 
     internal async Task<string> ResolveAsync(string url, CancellationToken token)
     {

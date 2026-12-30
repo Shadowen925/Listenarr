@@ -17,7 +17,22 @@ internal sealed class ReplacementSearchSummary
 
     public void Reject(string reason) => _reasons[reason] = _reasons.GetValueOrDefault(reason) + 1;
 
-    public string Describe() => _reasons.Count == 0
+    private readonly HashSet<int> _unavailable = [];
+
+    internal SearchRequest CreateRequest(CancellationToken token) => new()
+    {
+        StallRecoveryToken = token,
+        UnavailableTorrentIndexers = _unavailable
+    };
+
+    public string Describe() => (_unavailable.Count switch
+    {
+        0 => "",
+        1 => "Partial search. 1 indexer unavailable. ",
+        _ => $"Partial search. {_unavailable.Count} indexers unavailable. "
+    }) + DescribeResults();
+
+    private string DescribeResults() => _reasons.Count == 0
         ? "No alternative releases returned. Keeping the original."
         : "No eligible alternative. " + string.Join(", ", _reasons.OrderByDescending(pair => pair.Value)
             .Select(pair => $"{pair.Value} {pair.Key}")) + ". Keeping the original.";

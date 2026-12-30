@@ -16,12 +16,12 @@ public partial class DownloadMonitorProcessor
         }
     }
 
-    private async Task<List<IndexerSearchResult>> SearchAlternativesAsync(string query, CancellationToken ct)
+    private async Task<List<IndexerSearchResult>> SearchAlternativesAsync(string query, SearchRequest request)
     {
         // The poll's scoped services are disposed before a slow indexer can reply.
         await using var scope = scopeFactory.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<ISearchService>().SearchIndexersAsync(
-            query, isAutomaticSearch: true, request: new SearchRequest { StallRecoveryToken = ct });
+            query, isAutomaticSearch: true, request: request);
     }
 
     private async Task PollStalledSearchAsync(DownloadClientConfiguration client, StalledDownloadPolicy policy,

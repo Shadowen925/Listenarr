@@ -626,8 +626,9 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             var f = new ReplacementFixture();
             f.MarkStalled();
             var reply = new TaskCompletionSource<List<IndexerSearchResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var pending = new StalledReleaseSearch("d1", (_, token) =>
+            var pending = new StalledReleaseSearch("d1", (_, request) =>
             {
+                var token = request.StallRecoveryToken!.Value;
                 token.Register(() => reply.TrySetCanceled(token));
                 return reply.Task;
             }, TimeProvider.System);

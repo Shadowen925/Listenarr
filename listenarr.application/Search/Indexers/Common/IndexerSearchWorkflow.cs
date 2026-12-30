@@ -60,7 +60,10 @@ public class IndexerSearchWorkflow
         bool isAutomaticSearch = false,
         SearchRequest? request = null)
     {
-        var batch = await SearchIndexersWithDiagnosticsAsync(query, category, isAutomaticSearch, request);
+        var unavailable = isAutomaticSearch && request?.StallRecoveryToken != null
+            ? request.UnavailableTorrentIndexers : null;
+        var batch = await SearchIndexersWithDiagnosticsAsync(query, category, isAutomaticSearch, request, unavailable);
+        unavailable?.UnionWith(batch.IndexerOutcomes.Where(o => o.Status == "Failed").Select(o => o.IndexerId));
         if (batch.IndexerOutcomes.Count > 0
             && batch.IndexerOutcomes.All(outcome => outcome.Status == "Failed"))
         {

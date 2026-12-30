@@ -164,6 +164,31 @@ public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
         Assert.Equal(0, healthy.ConsecutiveFailures);
     }
 
+    [Fact]
+    public async Task Recovery_SkipsFailedFeedOnlyForRemainingVariantsAndReportsPartialCoverage()
+    {
+        var repository = new Mock<IIndexerRepository>();
+        repository.Setup(r => r.GetEnabledAsync(true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new Indexer { Id = 1, Type = "Torrent", Implementation = "Torznab" },
+                new Indexer { Id = 2, Type = "Torrent", Implementation = "Torznab" }]);
+        var provider = new Mock<IIndexerSearchProvider>();
+        provider.SetupGet(p => p.IndexerType).Returns("Torznab");
+        provider.Setup(p => p.SearchAsync(It.IsAny<Indexer>(), It.IsAny<string>(), null, It.IsAny<SearchRequest?>()))
+            .Returns((Indexer feed, string query, string? _, SearchRequest? _) =>
+                feed.Id == 1 && query == "first"
+                    ? Task.FromException<List<IndexerSearchResult>>(new TimeoutException())
+                    : Task.FromResult(new List<IndexerSearchResult> { new() { Title = "Available" } }));
+        var workflow = CreateWorkflow(repository.Object, [provider.Object]);
+        var summary = new Listenarr.Application.Downloads.Stalls.ReplacementSearchSummary();
+        async Task<int> CountAsync(string query, SearchRequest request) =>
+            (await workflow.SearchIndexersAsync(query, isAutomaticSearch: true, request: request)).Count;
+
+        Assert.Equal(1, await CountAsync("first", summary.CreateRequest(CancellationToken.None)));
+        Assert.Equal(1, await CountAsync("second", summary.CreateRequest(CancellationToken.None)));
+        Assert.Contains("1 indexer unavailable", summary.Describe());
+        Assert.Equal(2, await CountAsync("next", new SearchRequest { StallRecoveryToken = CancellationToken.None }));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -72,7 +72,7 @@ namespace Listenarr.Application.Downloads.Stalls
                     using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     budget.CancelAfter(TimeSpan.FromSeconds(pendingSearch == null ? 195 : 25));
                     var waiting = false;
-                    var request = new SearchRequest { StallRecoveryToken = budget.Token };
+                    var request = summary.CreateRequest(budget.Token);
                     var excluded = await GetExcludedReleasesAsync(audiobookId, download, ct);
                     async Task<TrustedDownloadCandidate?> FindAlternativeAsync(string query, bool hasNext)
                     {

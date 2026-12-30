@@ -404,7 +404,12 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                     }
                     else
                     {
-                        result.Artist = "Unknown Author";
+                        // Feed creators and uploaders are not necessarily the author.
+                        var authors = attributes.Where(a => string.Equals((string?)a.Attribute("name"), "author", StringComparison.OrdinalIgnoreCase))
+                            .Select(a => ((string?)a.Attribute("value"))?.Trim())
+                            .Where(value => value is { Length: > 0 and <= 100 })
+                            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        result.Artist = authors.Count == 1 ? authors[0]! : "Unknown Author";
                         result.Album = result.Title;
                     }
 
