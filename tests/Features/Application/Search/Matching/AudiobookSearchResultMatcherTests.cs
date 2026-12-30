@@ -18,13 +18,19 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
         {
             var book = new Audiobook
             {
-                Title = "Hamlet", Authors = ["William Shakespeare"], Narrators = ["Full Cast"],
-                Runtime = 129, Asin = "B002V8LMF6"
+                Title = "Hamlet",
+                Authors = ["William Shakespeare"],
+                Narrators = ["Full Cast"],
+                Runtime = 129,
+                Asin = "B002V8LMF6"
             };
             var result = new SearchResult
             {
-                Title = "The Tragedy of Hamlet, Prince of Denmark (version 4)", Artist = "William Shakespeare",
-                Runtime = minutes, Narrator = narrator, Asin = asin
+                Title = "The Tragedy of Hamlet, Prince of Denmark (version 4)",
+                Artist = "William Shakespeare",
+                Runtime = minutes,
+                Narrator = narrator,
+                Asin = asin
             };
             Assert.True(AudiobookSearchResultMatcher.EvaluateIdentity(book, result).IsAccepted);
             var decision = AudiobookSearchResultMatcher.EvaluateAutomatic(book, result);
