@@ -45,6 +45,18 @@ namespace Listenarr.Application.Search.Matching
         public static AudiobookMatchEvidence EvaluateAutomatic(Audiobook book, SearchResult result)
         {
             var match = EvaluateIdentity(book, result);
+            // "Full cast" identifies a production style, not a specific recording.
+            // A title and author alone cannot distinguish different performances of a play.
+            if (match.IsAccepted && !string.IsNullOrWhiteSpace(book.Asin)
+                && !match.PositiveEvidence.Contains("AsinMatch")
+                && book.Narrators?.Any(n => !string.IsNullOrWhiteSpace(n) && Normalize(n).Trim() == "full cast") == true
+                && (!match.PositiveEvidence.Contains("RuntimeMatch")
+                    || !(match.PositiveEvidence.Contains("NarratorMatch")
+                        || result.ProductionType == AudiobookProductionType.FullCast)))
+            {
+                return match with { IsAccepted = false, Confidence = 0, Conflicts = ["UnconfirmedCastRecording"] };
+            }
+
             // Keep other recordings available for manual selection only.
             if (match.IsAccepted && !match.PositiveEvidence.Contains("NarratorMatch")
                 && !match.PositiveEvidence.Contains("AsinMatch") && HasDifferentNarrator(book, result))

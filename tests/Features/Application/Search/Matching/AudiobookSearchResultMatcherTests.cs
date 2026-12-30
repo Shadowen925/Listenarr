@@ -9,6 +9,30 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
     public class AudiobookSearchResultMatcherTests : BaseTests
     {
         [Theory]
+        [InlineData(null, null, null, false)]
+        [InlineData(null, "full cast", 227, false)]
+        [InlineData(null, null, 129, false)]
+        [InlineData(null, "full cast", 129, true)]
+        [InlineData("B002V8LMF6", null, null, true)]
+        public void AutomaticSearch_ProtectsRequestedCastRecording(string? asin, string? narrator, int? minutes, bool accepted)
+        {
+            var book = new Audiobook
+            {
+                Title = "Hamlet", Authors = ["William Shakespeare"], Narrators = ["Full Cast"],
+                Runtime = 129, Asin = "B002V8LMF6"
+            };
+            var result = new SearchResult
+            {
+                Title = "The Tragedy of Hamlet, Prince of Denmark (version 4)", Artist = "William Shakespeare",
+                Runtime = minutes, Narrator = narrator, Asin = asin
+            };
+            Assert.True(AudiobookSearchResultMatcher.EvaluateIdentity(book, result).IsAccepted);
+            var decision = AudiobookSearchResultMatcher.EvaluateAutomatic(book, result);
+            Assert.Equal(accepted, decision.IsAccepted);
+            if (!accepted) Assert.Contains("UnconfirmedCastRecording", decision.Conflicts);
+        }
+
+        [Theory]
         [InlineData("City of Dragons", null, false)]
         [InlineData("City of Dragons", "B123456789", true)]
         [InlineData("City of Dragons - Robin Hobb", null, true)]
