@@ -8,6 +8,15 @@ public sealed class EfAutomaticSearchDiagnosticRepository(ListenArrDbContext db)
     public const int MaximumRecords = 5000;
     public static readonly TimeSpan MaximumAge = TimeSpan.FromDays(90);
 
+    public Task<List<SearchCheck>> LatestChecksAsync(int[] ids, CancellationToken ct) =>
+        db.AutomaticSearchDiagnostics.AsNoTracking()
+            .Where(d => ids.Contains(d.AudiobookId) && d.SearchTrigger != "Manual")
+            .GroupBy(d => d.AudiobookId)
+            .Select(group => group.OrderByDescending(d => d.SearchTimestamp).ThenByDescending(d => d.Id)
+                .Select(d => new SearchCheck(d.AudiobookId, d.SearchTimestamp, d.ResultsReturned,
+                    d.IdentityMatchCount, d.FinalOutcome, d.NextRetryAt)).First())
+            .ToListAsync(ct);
+
     public async Task AddAsync(
         AutomaticSearchDiagnostic diagnostic,
         CancellationToken cancellationToken = default)

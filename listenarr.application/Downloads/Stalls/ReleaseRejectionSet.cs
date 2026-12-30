@@ -83,10 +83,22 @@ namespace Listenarr.Application.Downloads.Stalls
 
         public bool MatchesHash(string hash) => _keys.Contains(ReleaseRejection.HashKey(hash));
 
+        // Internet Archive generates a new result ID per search. Identify the underlying item instead.
+        public static string? ArchiveKey(string? raw)
+        {
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || uri.Host != "archive.org"
+                || uri.Segments.Length < 3 || uri.Segments[1] is not ("download/" or "details/")) return null;
+            var id = uri.Segments[2].TrimEnd('/');
+            return id.Length == 0 ? null : ReleaseRejection.IdKey("archive.org/" + id);
+        }
+
         public bool Matches(SearchResult result)
         {
             var magnetHash = TryReadMagnetHash(result.MagnetLink);
-            return _keys.Contains(ReleaseRejection.IdKey(result.Id))
+            var archive = ArchiveKey(result.SourceLink) ?? ArchiveKey(result.ResultUrl)
+                ?? ArchiveKey(result.DirectDownloadArtifacts.FirstOrDefault()?.Url) ?? ArchiveKey(result.TorrentUrl);
+            return (archive != null && _keys.Contains(archive))
+                || _keys.Contains(ReleaseRejection.IdKey(result.Id))
                 || _keys.Contains(ReleaseRejection.HashKey(result.Id))
                 || _keys.Contains(ReleaseRejection.TitleKey(result.Title))
                 || _keys.Contains(ReleaseRejection.HashKey(magnetHash));

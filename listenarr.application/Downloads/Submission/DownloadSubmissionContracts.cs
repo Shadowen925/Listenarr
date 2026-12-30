@@ -47,6 +47,7 @@ public sealed record TrustedDownloadCandidate(
     int? Seeders,
     DownloadSourceDescriptor SourceDescriptor)
 {
+    public string? ReplacementVersion { get; init; }
     internal string? SelectionReason { get; init; }
 
     // Server-only. Never fetch a replacement URL again after retiring the original.

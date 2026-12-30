@@ -46,7 +46,13 @@ namespace Listenarr.Application.Audiobooks.Catalog
         public string? BasePath { get; set; }
         public string? FilePath { get; set; }
         public long? FileSize { get; set; }
+        public string? RecordingVersion { get; set; }
         public int FileCount { get; set; }
+        public string[] EmbeddedNarrators { get; set; } = [];
+        public string[] EmbeddedLanguages { get; set; } = [];
+        public bool[] EmbeddedAbridgements { get; set; } = [];
+        public int MeasuredFileCount { get; set; }
+        public double? MeasuredDurationSeconds { get; set; }
         public string? Quality { get; set; }
         public int? QualityProfileId { get; set; }
         public string[]? AuthorAsins { get; set; }

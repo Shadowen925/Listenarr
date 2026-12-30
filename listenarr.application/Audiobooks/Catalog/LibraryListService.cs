@@ -68,7 +68,7 @@ namespace Listenarr.Application.Audiobooks.Catalog
             // query on a single DbContext before the first completes throws "a second operation
             // was started on this context instance" under real database latency.
             var fileSummaryRows = await _audiobookFileRepository.GetFormatSummariesAsync();
-            var fileCountById = await _audiobookFileRepository.GetCountsByAudiobookIdAsync();
+            var recordings = await _audiobookFileRepository.GetRecordingSnapshotsAsync();
             var membershipsByAudiobookId = await _audiobookRepository.GetAllSeriesMembershipsGroupedByAudiobookIdAsync();
             var filesByAudiobookId = fileSummaryRows
                 .GroupBy(f => f.AudiobookId)
@@ -93,6 +93,9 @@ namespace Listenarr.Application.Audiobooks.Catalog
             return audiobooks.Select(a =>
             {
                 filesByAudiobookId.TryGetValue(a.Id, out var files);
+                var measured = files?.Sum(f => f.MeasuredFileCount) ?? 0;
+                var snapshot = recordings.GetValueOrDefault(a.Id);
+                var count = snapshot?.Count ?? 0;
                 var hasTrackedFiles = files != null && files.Count > 0;
                 var hasLegacyFileSummary = !string.IsNullOrWhiteSpace(a.FilePath);
                 var hasAnyFile = hasTrackedFiles || hasLegacyFileSummary;
@@ -165,7 +168,14 @@ namespace Listenarr.Application.Audiobooks.Catalog
                     BasePath = a.BasePath,
                     FilePath = a.FilePath,
                     FileSize = a.FileSize,
-                    FileCount = fileCountById.TryGetValue(a.Id, out var trueCount) ? trueCount : 0,
+                    FileCount = count,
+                    RecordingVersion = snapshot?.Version,
+                    EmbeddedNarrators = files?.Select(f => f.EmbeddedNarrator).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [],
+                    EmbeddedLanguages = files?.Select(f => f.EmbeddedLanguage).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [],
+                    EmbeddedAbridgements = files?.Select(f => f.EmbeddedAbridged).OfType<bool>().Distinct().ToArray() ?? [],
+                    MeasuredFileCount = measured,
+                    MeasuredDurationSeconds = measured > 0 && measured == count
+                        ? files?.Sum(f => f.MeasuredDurationSeconds) : null,
                     Quality = a.Quality,
                     QualityProfileId = a.QualityProfileId,
                     AuthorAsins = a.AuthorAsins?.ToArray(),

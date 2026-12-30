@@ -166,7 +166,7 @@ namespace Listenarr.Application.Downloads.Stalls
 
             try
             {
-                var newId = await downloadService.SendToDownloadClientAsync(candidate, targetClientId, old.AudiobookId);
+                var newId = await downloadService.SendToDownloadClientAsync(candidate with { ReplacementVersion = old.GetMetadataString("ReplacementVersion") }, targetClientId, old.AudiobookId);
                 if (string.IsNullOrEmpty(newId))
                 {
                     throw new InvalidOperationException("Another active download for this audiobook blocked the submission.");

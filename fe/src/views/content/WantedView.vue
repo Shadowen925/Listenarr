@@ -129,6 +129,12 @@
               <span :class="['status-badge', getStatusClass(item)]">
                 {{ getStatusText(item) }}
               </span>
+              <div
+                v-if="!hasActiveDownload(item) && !isSearching(item.id) && searchNotes[item.id]"
+                class="search-info"
+              >
+                {{ searchNotes[item.id] }}
+              </div>
               <div v-if="searchResults[item.id]" class="search-info">
                 <PhSpinner v-if="searching[item.id]" class="ph-spin" :size="12" />
                 {{ searchResults[item.id] }}
@@ -319,7 +325,55 @@ const handleViewportResize = () => {
   void syncWantedLayout()
 }
 
+const searchNotes = ref<Record<number, string>>({})
+let refreshTimer: ReturnType<typeof setInterval> | undefined
+let refreshing = false
+async function refreshWanted() {
+  if (refreshing || document.hidden) return
+  refreshing = true
+  try {
+    await downloadsStore.loadDownloads()
+    try {
+      downloadsStore.applyQueue(await apiService.getQueue())
+    } catch {
+      // Retain persisted transfers while a client is offline.
+    }
+    const pending = wantedAudiobooks.value.filter((book) => !hasActiveDownload(book))
+    while (refreshTimer && pending.length) {
+      const ids = pending.splice(0, 250).map((book) => book.id)
+      for (const last of await apiService.getSearchChecks(ids)) {
+        const time = (value: string) =>
+          new Date(value).toLocaleString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          })
+        const reason =
+          last.finalOutcome === 'PartialIndexerFailure'
+            ? 'Indexer issues'
+            : last.identityMatchCount === 0 && last.resultsReturned
+              ? 'No matching edition'
+              : last.finalOutcome === 'NoSuitableReleases'
+                ? 'No suitable release'
+                : 'Checked'
+        searchNotes.value[last.audiobookId] =
+          reason +
+          ' / ' +
+          time(last.searchTimestamp) +
+          (last.nextRetryAt ? ' / Retry due ' + time(last.nextRetryAt) : '')
+      }
+    }
+  } catch (error) {
+    logger.warn('Could not refresh background checks', error)
+  } finally {
+    refreshing = false
+  }
+}
+
 onMounted(async () => {
+  refreshTimer = setInterval(refreshWanted, 300000)
+  document.addEventListener('visibilitychange', refreshWanted)
   updateWantedLayoutMode()
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', handleViewportResize, { passive: true })
@@ -328,12 +382,16 @@ onMounted(async () => {
   if (libraryStore.audiobooks.length === 0) {
     await libraryStore.fetchLibrary()
   }
+  void refreshWanted()
   await configurationStore.loadQualityProfiles()
 
   await syncWantedLayout()
 })
 
 onBeforeUnmount(() => {
+  clearInterval(refreshTimer)
+  refreshTimer = undefined
+  document.removeEventListener('visibilitychange', refreshWanted)
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', handleViewportResize)
   }
@@ -429,7 +487,12 @@ function getActiveDownload(item: Audiobook): Download | undefined {
 
 function getStatusClass(item: Audiobook): string {
   const recovery = getActiveDownload(item)?.metadata?.['Recovery.State']
-  if (recoveryAction(recovery) || recovery === 'RecoveryPending') {
+  if (
+    getActiveDownload(item)?.status === 'Paused' ||
+    getActiveDownload(item)?.metadata?.['Stall.State'] === 'Stalled' ||
+    recoveryAction(recovery) ||
+    recovery === 'RecoveryPending'
+  ) {
     return 'failed'
   }
   if (hasActiveDownload(item)) {
@@ -452,6 +515,9 @@ function getStatusText(item: Audiobook): string {
     if (download.metadata?.['Recovery.State'] === 'RecoveryPending') {
       return 'Recovery pending'
     }
+    if (download.status === 'Paused') return 'Paused'
+    if (download.metadata?.['Stall.State'] === 'Stalled')
+      return `Stalled (${displayPercent(download.progress)}%)`
     if (download.status === 'Downloading') {
       return `Downloading (${displayPercent(download.progress)}%)`
     }
@@ -899,6 +965,9 @@ const markAsSkipped = async (item: Audiobook) => {
 }
 
 .search-info {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: 0.7rem;
   color: #4dabf7;
   display: flex;
@@ -1052,6 +1121,10 @@ const markAsSkipped = async (item: Audiobook) => {
     grid-column: 2;
     grid-row: 1;
     min-width: 0;
+  }
+
+  .wanted-row .col-status .search-info {
+    max-width: 8rem;
   }
 
   .wanted-row .col-status {

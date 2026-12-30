@@ -279,6 +279,14 @@ namespace Listenarr.Application.Downloads.Submission
             }
 
             var prepared = candidate.PreparedReplacement ?? await submissionPreparer.PrepareAsync(candidate, downloadId);
+            if (candidate.ReplacementVersion != null)
+            {
+                if (prepared is not PreparedTorrentSubmission stage || string.IsNullOrWhiteSpace(stage.InfoHash)
+                    || audiobookId is not int target ||
+                    (await Listenarr.Application.Downloads.Stalls.ReleaseRejectionSet.LoadAsync(
+                        releaseRejections, target, CancellationToken.None)).MatchesHash(stage.InfoHash))
+                    return string.Empty;
+            }
             if (prepared is PreparedDirectDownloadSubmission directDownload)
             {
                 logger.LogInformation("Processing trusted direct download for: {Title}", candidate.Title);

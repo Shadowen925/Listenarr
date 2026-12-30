@@ -85,6 +85,6 @@ namespace Listenarr.Application.Audiobooks.Contracts.Repositories
             int audiobookId,
             CancellationToken ct = default);
         Task<List<AudiobookFormatSummary>> GetFormatSummariesAsync(CancellationToken ct = default);
-        Task<Dictionary<int, int>> GetCountsByAudiobookIdAsync(CancellationToken ct = default);
+        Task<Dictionary<int, RecordingSnapshot>> GetRecordingSnapshotsAsync(CancellationToken ct = default);
     }
 }

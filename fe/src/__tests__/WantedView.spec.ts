@@ -28,6 +28,16 @@ import { API_BASE_PATH } from '@/services/apiBase'
 vi.mock('@/services/api', () => ({
   apiService: {
     getImageUrl: vi.fn((url: string) => url || 'https://via.placeholder.com/300x450?text=No+Image'),
+    getQueue: vi.fn(async () => []),
+    getSearchChecks: vi.fn(async () => [
+      {
+        audiobookId: 893,
+        searchTimestamp: '2026-12-30T10:00:00Z',
+        finalOutcome: 'NoSuitableReleases',
+        identityMatchCount: 0,
+        resultsReturned: 2,
+      },
+    ]),
     getQualityProfiles: vi.fn(async () => []),
   },
   // Also expose the named helper so tests can import it directly
@@ -54,6 +64,30 @@ describe('WantedView image recache behavior', () => {
         dispatchEvent: vi.fn(),
       })),
     )
+  })
+
+  it('keeps the book link and stall state from an initial queue snapshot', async () => {
+    const library = useLibraryStore()
+    library.audiobooks = [
+      { id: 893, title: 'Test', monitored: true, files: [] },
+    ] as typeof library.audiobooks
+    const store = useDownloadsStore()
+    store.loadDownloads = vi.fn(async () => {})
+    const wrapper = mount(WantedView)
+    await flushPromises()
+    expect(wrapper.text()).toContain('No matching edition')
+    store.applyQueue([
+      {
+        id: 'deluge',
+        audiobookId: 893,
+        status: 'downloading',
+        progress: 32,
+        stallState: 'Stalled',
+      },
+    ] as Parameters<typeof store.applyQueue>[0])
+    await flushPromises()
+    expect(wrapper.find('.status-badge').text()).toBe('Stalled (32%)')
+    wrapper.unmount()
   })
 
   it('tracks automatic searches across navigation, unsuccessful searches and reconnects', async () => {

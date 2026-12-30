@@ -36,6 +36,19 @@ public sealed class EfQuickAddOperationRepository(ListenArrDbContext db)
         await db.QuickAddOperations
             .AsNoTracking()
             .Where(operation => operation.State != QuickAddOperationState.Imported)
+            // A later library scan can satisfy a book independently of a failed import.
+            // Hide the obsolete spinner without recording a successful download or altering history.
+            .Where(o => !(o.State == QuickAddOperationState.ImportPending
+                && db.DownloadProcessingJobs.Any(j => j.Id == o.ProcessingJobId
+                    && j.DownloadId == o.DownloadId && j.Status == ProcessingJobStatus.Failed)
+                && db.Downloads.Any(d => d.Id == o.DownloadId && d.AudiobookId == o.AudiobookId
+                    && d.Status == DownloadStatus.ImportBlocked)
+                && db.AudiobookFiles.Any(f => f.AudiobookId == o.AudiobookId
+                    && f.CreatedAt > o.UpdatedAt && f.Size > 0 && f.PathIdentityState == PathIdentityState.Valid
+                    && f.PhysicalObjectIdentity != null && f.Source != null && f.Source.StartsWith("LibraryScan")
+                    && db.History.Any(h => h.AudiobookId == o.AudiobookId && h.Timestamp >= f.CreatedAt
+                        && h.Source == "LibraryScan" && h.Outcome == HistoryOutcome.Succeeded
+                        && (h.EventType == "File Added" || h.EventType == "File Replaced")))))
             .OrderByDescending(operation => operation.UpdatedAt)
             .ToListAsync(cancellationToken);
 

@@ -51,7 +51,7 @@ namespace Listenarr.Infrastructure.Downloads.Import
                 throw new InvalidOperationException($"Import job {jobId} cannot be finalized before all checkpoints complete");
             }
 
-            await VerifyImportedAudioOutputsAsync(
+            var recording = await VerifyImportedAudioOutputsAsync(
                 db,
                 job,
                 download,
@@ -91,6 +91,8 @@ namespace Listenarr.Infrastructure.Downloads.Import
                 });
             }
 
+            if (recording != null)
+                download.SetMetadata(RecordingSnapshot.ImportVersion, recording.Version);
             download.Imported();
             download.ActiveAudiobookDeduplicationKey = null;
             download.LastImportedAt = DateTime.UtcNow;
@@ -138,7 +140,7 @@ namespace Listenarr.Infrastructure.Downloads.Import
             await VerifyImportedAudioOutputsAsync(db, job, download, manifest.Book, ct);
         }
 
-        private async Task VerifyImportedAudioOutputsAsync(
+        private async Task<RecordingSnapshot?> VerifyImportedAudioOutputsAsync(
             ListenArrDbContext db,
             DownloadProcessingJob job,
             Download download,
@@ -430,6 +432,10 @@ namespace Listenarr.Infrastructure.Downloads.Import
                 throw new InvalidOperationException(
                     $"Audiobook {audiobookId} has an unresolved file publication journal.");
             }
+
+            // Only attribute a whole recording when this import accounts for every registered file.
+            return registeredFiles.Count == canonicalOutputs.Count
+                ? RecordingSnapshot.FromFiles(registeredFiles) : null;
         }
 
         private sealed record ImportedAudioOutputProof(string Path, long Length);

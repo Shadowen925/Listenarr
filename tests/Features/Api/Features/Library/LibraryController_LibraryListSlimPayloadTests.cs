@@ -27,6 +27,36 @@ namespace Listenarr.Tests.Features.Api.Features.Library
     [Trait("Category", "LibraryController")]
     public class LibraryController_LibraryListSlimPayloadTests : BaseTests
     {
+        [Theory]
+        [InlineData(90d, 3, 210d)]
+        [InlineData(0d, 2, null)]
+        [InlineData(null, 2, null)]
+        [Trait("Method", "GetAll")]
+        [Trait("Scenario", "CompleteTrackDurations")]
+        public async Task GetAll_OnlyTotalsFullyMeasuredRecordings(double? last, int measured, double? expected)
+        {
+            var book = await _audiobookRepository.AddAsync(new AudiobookBuilder().WithTitle("Performance").Build());
+            foreach (var (name, seconds) in new[] { ("1.mp3", (double?)60), ("2.mp3", 60), ("3.m4b", last) })
+            {
+                var file = new AudiobookFileBuilder().WithAudiobook(book)
+                    .WithPath(FileUtils.GetAbsolutePath("library", name)).WithFormat(Path.GetExtension(name)).Build();
+                file.DurationSeconds = seconds;
+                file.EmbeddedNarrator = "Reader One";
+                file.EmbeddedLanguage = name == "2.mp3" ? "fra" : "eng";
+                file.EmbeddedAbridged = false;
+                await _audiobookFileRepository.AddAsync(file);
+            }
+
+            var response = await _provider.GetRequiredService<LibraryController>().GetAll();
+            var data = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(response).Value, JsonSerializerOptions.Web);
+            var item = data.EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == book.Id);
+            Assert.Equal("Reader One", Assert.Single(item.GetProperty("embeddedNarrators").EnumerateArray()).GetString());
+            Assert.Equal(2, item.GetProperty("embeddedLanguages").GetArrayLength());
+            Assert.False(Assert.Single(item.GetProperty("embeddedAbridgements").EnumerateArray()).GetBoolean());
+            Assert.Equal(measured, item.GetProperty("measuredFileCount").GetInt32());
+            Assert.Equal(expected, item.GetProperty("measuredDurationSeconds").Deserialize<double?>());
+        }
+
         [Fact]
         [Trait("Method", "GetAll")]
         [Trait("Scenario", "ReturnsSlimPayload_WithServerComputedStatus")]

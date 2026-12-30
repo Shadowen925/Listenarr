@@ -44,6 +44,9 @@ namespace Listenarr.Domain.Audiobooks
         public string? Description { get; set; }
         public string? Subtitle { get; set; }
         public string? Edition { get; set; }
+        public string? EmbeddedNarrator { get; set; }
+        public string? EmbeddedLanguage { get; set; }
+        public bool? EmbeddedAbridged { get; set; }
         public string? Narrator { get; set; }
         public string? Publisher { get; set; }
         public DateTime? PublishDate { get; set; }

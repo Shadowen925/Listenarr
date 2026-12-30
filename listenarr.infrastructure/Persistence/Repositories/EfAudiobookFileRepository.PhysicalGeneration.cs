@@ -29,6 +29,9 @@ public partial class EfAudiobookFileRepository
                     .SetProperty(
                         candidate => candidate.DurationSeconds,
                         replacement.DurationSeconds)
+                    .SetProperty(candidate => candidate.EmbeddedNarrator, replacement.EmbeddedNarrator)
+                    .SetProperty(candidate => candidate.EmbeddedLanguage, replacement.EmbeddedLanguage)
+                    .SetProperty(candidate => candidate.EmbeddedAbridged, replacement.EmbeddedAbridged)
                     .SetProperty(candidate => candidate.Format, replacement.Format)
                     .SetProperty(candidate => candidate.Container, replacement.Container)
                     .SetProperty(candidate => candidate.Codec, replacement.Codec)
@@ -129,6 +132,9 @@ public partial class EfAudiobookFileRepository
         Synchronize(
             nameof(AudiobookFile.DurationSeconds),
             replacement.DurationSeconds);
+        Synchronize(nameof(AudiobookFile.EmbeddedNarrator), replacement.EmbeddedNarrator);
+        Synchronize(nameof(AudiobookFile.EmbeddedLanguage), replacement.EmbeddedLanguage);
+        Synchronize(nameof(AudiobookFile.EmbeddedAbridged), replacement.EmbeddedAbridged);
         Synchronize(nameof(AudiobookFile.Format), replacement.Format);
         Synchronize(nameof(AudiobookFile.Container), replacement.Container);
         Synchronize(nameof(AudiobookFile.Codec), replacement.Codec);
@@ -160,6 +166,9 @@ public partial class EfAudiobookFileRepository
         AudiobookFile source)
     {
         target.Size = source.Size;
+        target.EmbeddedNarrator = source.EmbeddedNarrator;
+        target.EmbeddedLanguage = source.EmbeddedLanguage;
+        target.EmbeddedAbridged = source.EmbeddedAbridged;
         target.DurationSeconds = source.DurationSeconds;
         target.Format = source.Format;
         target.Container = source.Container;

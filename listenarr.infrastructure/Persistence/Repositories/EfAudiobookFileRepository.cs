@@ -348,13 +348,18 @@ namespace Listenarr.Infrastructure.Persistence.Repositories
         {
             var rows = await _db.AudiobookFiles
                 .AsNoTracking()
-                .GroupBy(f => new { f.AudiobookId, f.Format, f.Codec, f.Container })
+                .GroupBy(f => new { f.AudiobookId, f.Format, f.Codec, f.Container, f.EmbeddedNarrator, f.EmbeddedLanguage, f.EmbeddedAbridged })
                 .Select(g => new
                 {
                     g.Key.AudiobookId,
                     g.Key.Format,
                     g.Key.Codec,
                     g.Key.Container,
+                    g.Key.EmbeddedNarrator,
+                    g.Key.EmbeddedLanguage,
+                    g.Key.EmbeddedAbridged,
+                    MeasuredFileCount = g.Count(f => f.DurationSeconds > 0),
+                    MeasuredDurationSeconds = g.Sum(f => f.DurationSeconds),
                     Bitrate = g.Max(f => f.Bitrate),
                     Path = g.Min(f => f.Path),
                 })
@@ -366,18 +371,21 @@ namespace Listenarr.Infrastructure.Persistence.Repositories
                 Format = r.Format,
                 Codec = r.Codec,
                 Container = r.Container,
+                EmbeddedNarrator = r.EmbeddedNarrator,
+                EmbeddedLanguage = r.EmbeddedLanguage,
+                EmbeddedAbridged = r.EmbeddedAbridged,
+                MeasuredFileCount = r.MeasuredFileCount,
+                MeasuredDurationSeconds = r.MeasuredDurationSeconds,
                 Bitrate = r.Bitrate,
                 Path = r.Path,
             }).ToList();
         }
 
-        public async Task<Dictionary<int, int>> GetCountsByAudiobookIdAsync(CancellationToken ct = default)
+        public async Task<Dictionary<int, RecordingSnapshot>> GetRecordingSnapshotsAsync(CancellationToken ct = default)
         {
-            return await _db.AudiobookFiles
-                .AsNoTracking()
-                .GroupBy(f => f.AudiobookId)
-                .Select(g => new { AudiobookId = g.Key, Count = g.Count() })
-                .ToDictionaryAsync(r => r.AudiobookId, r => r.Count, ct);
+            var rows = await _db.AudiobookFiles.AsNoTracking()
+                .Select(RecordingSnapshot.Projection).ToListAsync(ct);
+            return rows.GroupBy(f => f.AudiobookId).ToDictionary(g => g.Key, g => RecordingSnapshot.Create(g));
         }
 
         private static readonly string[] PathIdentityPropertyNames =

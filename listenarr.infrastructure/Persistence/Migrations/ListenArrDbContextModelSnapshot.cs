@@ -545,6 +545,15 @@ namespace Listenarr.Infrastructure.Persistence.Migrations
                     b.Property<double?>("DurationSeconds")
                         .HasColumnType("REAL");
 
+                    b.Property<bool?>("EmbeddedAbridged")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EmbeddedLanguage")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EmbeddedNarrator")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Format")
                         .HasColumnType("TEXT");
 

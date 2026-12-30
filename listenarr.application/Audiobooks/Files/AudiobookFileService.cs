@@ -350,6 +350,9 @@ namespace Listenarr.Application.Audiobooks.Files
                 fileRecord.Size = fileSize;
                 fileRecord.Source = source;
                 fileRecord.CreatedAt = DateTime.UtcNow;
+                fileRecord.EmbeddedNarrator = meta?.EmbeddedNarrator;
+                fileRecord.EmbeddedLanguage = meta?.EmbeddedLanguage;
+                fileRecord.EmbeddedAbridged = meta?.EmbeddedAbridged;
                 fileRecord.DurationSeconds = meta?.Duration.TotalSeconds;
                 fileRecord.Format = meta?.Format;
                 fileRecord.Container = meta?.Container;

@@ -265,7 +265,7 @@ namespace Listenarr.Application.Downloads.Stalls
             string newId;
             try
             {
-                newId = await downloadService.SendToDownloadClientAsync(candidate, old.DownloadClientId, old.AudiobookId);
+                newId = await downloadService.SendToDownloadClientAsync(candidate with { ReplacementVersion = old.GetMetadataString("ReplacementVersion") }, old.DownloadClientId, old.AudiobookId);
                 if (string.IsNullOrWhiteSpace(newId))
                 {
                     throw new InvalidOperationException("A concurrent download blocked replacement.");

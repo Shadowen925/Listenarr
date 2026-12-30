@@ -37,6 +37,9 @@ namespace Listenarr.Application.Downloads.Submission
                 ["DownloadType"] = submission.Protocol.ToString()
             };
 
+            if (candidate.ReplacementVersion is { } version)
+                metadata["ReplacementVersion"] = version;
+
             if (!string.IsNullOrWhiteSpace(candidate.SelectionReason))
             {
                 metadata["SelectionReason"] = candidate.SelectionReason;

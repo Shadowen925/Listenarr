@@ -163,6 +163,9 @@ namespace Listenarr.Domain.Audiobooks
         public long? Size { get; set; }
 
         // Duration in seconds
+        public string? EmbeddedNarrator { get; set; }
+        public string? EmbeddedLanguage { get; set; }
+        public bool? EmbeddedAbridged { get; set; }
         public double? DurationSeconds { get; set; }
 
         // Format name (e.g., m4b, mp3, flac)

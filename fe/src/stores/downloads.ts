@@ -118,81 +118,7 @@ export const useDownloadsStore = defineStore('downloads', () => {
     })
 
     // Subscribe to queue updates (replacement list from backend)
-    unsubscribeQueue = signalRService.onQueueUpdate((queuePayload) => {
-      const queueItems = normalizeQueueSnapshot(queuePayload).items
-      const queueIds = new Set(queueItems.map((item) => item.id))
-
-      if (queueOnlyIds.size > 0) {
-        downloads.value = downloads.value.filter((download) => {
-          if (!queueOnlyIds.has(download.id)) {
-            return true
-          }
-
-          return queueIds.has(download.id)
-        })
-
-        for (const queueOnlyId of Array.from(queueOnlyIds)) {
-          if (!queueIds.has(queueOnlyId)) {
-            queueOnlyIds.delete(queueOnlyId)
-          }
-        }
-      }
-
-      // QueueUpdate provides the current queue state
-      // Do not remove existing tracked downloads solely because they are missing
-      // from a single queue snapshot. External clients can briefly report empty
-      // queues, and terminal/queue-less states are persisted in DB.
-
-      // Update existing and add new items from queue
-      queueItems.forEach((queueItem) => {
-        const existingIndex = downloads.value.findIndex((d) => d.id === queueItem.id)
-
-        // Map QueueItem to Download format
-        const downloadItem: Download = {
-          id: queueItem.id,
-          title: queueItem.title || 'Unknown',
-          artist: queueItem.author || '',
-          album: queueItem.series || '',
-          originalUrl: '',
-          status: normalizeDownloadStatus(queueItem.status),
-          progress: queueItem.progress || 0,
-          totalSize: queueItem.size || 0,
-          downloadedSize: queueItem.downloaded || 0,
-          downloadPath: queueItem.remotePath || '',
-          finalPath: queueItem.localPath || '',
-          startedAt: queueItem.addedAt,
-          completedAt: undefined,
-          errorMessage: queueItem.errorMessage,
-          downloadClientId: queueItem.downloadClientId,
-          metadata: {},
-        }
-
-        if (existingIndex !== -1) {
-          if (queueOnlyIds.has(queueItem.id)) {
-            downloads.value[existingIndex] = downloadItem
-          } else {
-            const existingDownload = downloads.value[existingIndex]!
-            downloads.value[existingIndex] = {
-              ...existingDownload,
-              progress: downloadItem.progress,
-              totalSize: downloadItem.totalSize,
-              downloadedSize: downloadItem.downloadedSize,
-              downloadPath: downloadItem.downloadPath || existingDownload.downloadPath,
-              finalPath: downloadItem.finalPath || existingDownload.finalPath,
-              startedAt: downloadItem.startedAt || existingDownload.startedAt,
-              errorMessage: downloadItem.errorMessage ?? existingDownload.errorMessage,
-              downloadClientId: downloadItem.downloadClientId || existingDownload.downloadClientId,
-              status: downloadItem.status,
-            }
-          }
-        } else {
-          downloads.value.push(downloadItem)
-          queueOnlyIds.add(downloadItem.id)
-        }
-      })
-
-      triggerRef(downloads)
-    })
+    unsubscribeQueue = signalRService.onQueueUpdate(applyQueue)
 
     // Subscribe to AudiobookUpdate messages so we can apply updated audiobook (with Files)
     unsubscribeAudiobook = signalRService.onAudiobookUpdate((updatedAudiobook) => {
@@ -213,6 +139,93 @@ export const useDownloadsStore = defineStore('downloads', () => {
   }
 
   // Initialize SignalR connection
+  function applyQueue(queuePayload: Parameters<typeof normalizeQueueSnapshot>[0]) {
+    const queueItems = normalizeQueueSnapshot(queuePayload).items
+    const queueIds = new Set(queueItems.map((item) => item.id))
+
+    if (queueOnlyIds.size > 0) {
+      downloads.value = downloads.value.filter((download) => {
+        if (!queueOnlyIds.has(download.id)) {
+          return true
+        }
+
+        return queueIds.has(download.id)
+      })
+
+      for (const queueOnlyId of Array.from(queueOnlyIds)) {
+        if (!queueIds.has(queueOnlyId)) {
+          queueOnlyIds.delete(queueOnlyId)
+        }
+      }
+    }
+
+    // QueueUpdate provides the current queue state
+    // Do not remove existing tracked downloads solely because they are missing
+    // from a single queue snapshot. External clients can briefly report empty
+    // queues, and terminal/queue-less states are persisted in DB.
+
+    // Update existing and add new items from queue
+    queueItems.forEach((queueItem) => {
+      const existingIndex = downloads.value.findIndex((d) => d.id === queueItem.id)
+
+      // Map QueueItem to Download format
+      const downloadItem: Download = {
+        id: queueItem.id,
+        audiobookId: queueItem.audiobookId ?? undefined,
+        title: queueItem.title || 'Unknown',
+        artist: queueItem.author || '',
+        album: queueItem.series || '',
+        originalUrl: '',
+        status: normalizeDownloadStatus(queueItem.status),
+        progress: queueItem.progress || 0,
+        totalSize: queueItem.size || 0,
+        downloadedSize: queueItem.downloaded || 0,
+        downloadPath: queueItem.remotePath || '',
+        finalPath: queueItem.localPath || '',
+        startedAt: queueItem.addedAt,
+        completedAt: undefined,
+        errorMessage: queueItem.errorMessage,
+        downloadClientId: queueItem.downloadClientId,
+        metadata: {
+          ...(queueItem.stallState && { 'Stall.State': queueItem.stallState }),
+          ...(queueItem.recoveryState && { 'Recovery.State': queueItem.recoveryState }),
+        },
+      }
+
+      if (existingIndex !== -1) {
+        if (queueOnlyIds.has(queueItem.id)) {
+          downloads.value[existingIndex] = downloadItem
+        } else {
+          const existingDownload = downloads.value[existingIndex]!
+          downloads.value[existingIndex] = {
+            ...existingDownload,
+            audiobookId: existingDownload.audiobookId ?? downloadItem.audiobookId,
+            metadata: {
+              ...existingDownload.metadata,
+              'Stall.State': queueItem.stallState ?? '',
+              'Recovery.State':
+                queueItem.recoveryState ?? existingDownload.metadata?.['Recovery.State'],
+            },
+            progress: downloadItem.progress,
+            totalSize: downloadItem.totalSize,
+            downloadedSize: downloadItem.downloadedSize,
+            downloadPath: downloadItem.downloadPath || existingDownload.downloadPath,
+            finalPath: downloadItem.finalPath || existingDownload.finalPath,
+            startedAt: downloadItem.startedAt || existingDownload.startedAt,
+            errorMessage: downloadItem.errorMessage ?? existingDownload.errorMessage,
+            downloadClientId: downloadItem.downloadClientId || existingDownload.downloadClientId,
+            status: downloadItem.status,
+          }
+        }
+      } else {
+        downloads.value.push(downloadItem)
+        queueOnlyIds.add(downloadItem.id)
+      }
+    })
+
+    triggerRef(downloads)
+  }
+
   initializeSignalR()
 
   const activeDownloads = computed(() => {
@@ -309,6 +322,7 @@ export const useDownloadsStore = defineStore('downloads', () => {
     activeDownloads,
     completedDownloads,
     failedDownloads,
+    applyQueue,
     loadDownloads,
     startDownload,
     cancelDownload,

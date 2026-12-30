@@ -1482,6 +1482,20 @@ class ApiService {
     return this.request<Audiobook>(`/library/${id}`)
   }
 
+  async getSearchChecks(ids: number[]) {
+    return this.request<
+      Pick<
+        AutomaticSearchDiagnosticHistoryItem,
+        | 'audiobookId'
+        | 'searchTimestamp'
+        | 'resultsReturned'
+        | 'identityMatchCount'
+        | 'finalOutcome'
+        | 'nextRetryAt'
+      >[]
+    >('/library/search-checks', { method: 'POST', body: JSON.stringify(ids) })
+  }
+
   async getAutomaticSearchHistory(
     audiobookId: number,
     limit = 25,

@@ -268,6 +268,52 @@ public sealed class EfQuickAddOperationRepositoryTests : BaseTests
     }
 
     [Fact]
+    public async Task FailedImportDisappearsOnlyAfterIndependentScanEvidence()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new ListenArrDbContext(new DbContextOptionsBuilder<ListenArrDbContext>()
+            .UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var book = new Audiobook { Title = "Recovered recording" };
+        db.Audiobooks.Add(book);
+        await db.SaveChangesAsync();
+        var operation = NewOperation(book.Id, "old");
+        operation.State = QuickAddOperationState.ImportPending;
+        operation.DownloadId = "download";
+        operation.ProcessingJobId = "job";
+        db.QuickAddOperations.Add(operation);
+        db.Downloads.Add(new Download { Id = "download", AudiobookId = book.Id, Status = DownloadStatus.ImportBlocked });
+        db.DownloadProcessingJobs.Add(new DownloadProcessingJob { Id = "job", DownloadId = "download", Status = ProcessingJobStatus.Failed });
+        var boundary = Path.GetTempPath();
+        var path = Path.Combine(boundary, "Recovered recording.m4b");
+        var file = AudiobookFile.CreateUnresolved(path);
+        file.AudiobookId = book.Id;
+        file.Size = 1024;
+        file.Source = "LibraryScan-replacement";
+        file.CreatedAt = operation.UpdatedAt.AddHours(1);
+        file.ApplyPathIdentity(path, AudiobookFilePathIdentity.CreateValid(
+            path, FileSystemPathSemantics.CurrentHostDefault, FileSystemCaseSensitivityMode.Auto, boundary));
+        file.ApplyPhysicalObjectIdentity("object", DateTime.UtcNow);
+        db.AudiobookFiles.Add(file);
+        await db.SaveChangesAsync();
+        var repository = new EfQuickAddOperationRepository(db);
+        Assert.Single(await repository.GetUnresolvedAsync());
+        db.History.Add(new History
+        {
+            AudiobookId = book.Id,
+            AudiobookTitle = book.Title,
+            EventType = "File Added",
+            Source = "LibraryScan",
+            Outcome = HistoryOutcome.Succeeded,
+            Timestamp = file.CreatedAt.AddMinutes(1)
+        });
+        await db.SaveChangesAsync();
+        Assert.Empty(await repository.GetUnresolvedAsync());
+        Assert.Equal(QuickAddOperationState.ImportPending, (await db.QuickAddOperations.SingleAsync()).State);
+    }
+
+    [Fact]
     public async Task RetryAsync_RequeuesFailedImportWithoutStartingAnotherSearch()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

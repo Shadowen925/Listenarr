@@ -33,6 +33,23 @@ public sealed class EfAutomaticSearchDiagnosticRepositoryTests : BaseTests
     }
 
     [Fact]
+    public async Task LatestChecks_ReturnsOnlyNewestAutomaticCheckForEachRequestedBook()
+    {
+        using var context = new TestDb();
+        var repository = new EfAutomaticSearchDiagnosticRepository(context.Db);
+        var now = DateTime.UtcNow;
+        foreach (var id in new[] { 1, 2, 3 })
+        {
+            await repository.AddAsync(new() { AudiobookId = id, SearchTimestamp = now, ResultsReturned = 1 });
+            await repository.AddAsync(new() { AudiobookId = id, SearchTimestamp = now, ResultsReturned = 2 });
+            await repository.AddAsync(new() { AudiobookId = id, SearchTimestamp = now, SearchTrigger = "Manual" });
+        }
+        var checks = await repository.LatestChecksAsync([1, 3], default);
+        Assert.Equal([1, 3], checks.Select(x => x.AudiobookId).Order().ToArray());
+        Assert.All(checks, check => Assert.Equal(2, check.ResultsReturned));
+    }
+
+    [Fact]
     public async Task AddAsync_PersistsSafeSearchHistoryAndBoundsCollections()
     {
         using var context = new TestDb();

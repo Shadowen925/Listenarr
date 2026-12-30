@@ -21,6 +21,11 @@ namespace Listenarr.Application.Audiobooks.Files
     public sealed class AudiobookFormatSummary
     {
         public int AudiobookId { get; set; }
+        public string? EmbeddedNarrator { get; set; }
+        public string? EmbeddedLanguage { get; set; }
+        public bool? EmbeddedAbridged { get; set; }
+        public int MeasuredFileCount { get; set; }
+        public double? MeasuredDurationSeconds { get; set; }
         public string? Path { get; set; }
         public string? Format { get; set; }
         public string? Container { get; set; }

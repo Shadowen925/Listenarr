@@ -258,19 +258,29 @@ namespace Listenarr.Infrastructure.Downloads.Processing
                 }
                 try
                 {
-                    var downloadImportService = scope.ServiceProvider.GetRequiredService<IDownloadImportService>();
-                    var importOptions = isDirectDownload && string.Equals(
-                        download.GetMetadataString(DirectDownloadMetadataKeys.RequiresArchiveExtraction),
-                        bool.TrueString,
-                        StringComparison.OrdinalIgnoreCase)
-                        ? new DownloadImportOptions(ForceArchiveExtraction: true)
-                        : deferRemoval ? new DownloadImportOptions(DeferSourceRemoval: true)
-                        : null;
-                    results = await downloadImportService.ImportDownloadFilesAsync(
-                        audiobook,
-                        files,
-                        cancellationToken,
-                        importOptions);
+                    if (download.GetMetadataString("ReplacementVersion") is { Length: > 0 } version)
+                    {
+                        if (!deluge || recovered || DelugeImportManifest.Read(job) == null)
+                            throw new InvalidOperationException("Replacement requires a verified Deluge transfer.");
+                        results = [await RecordingReplacement.PublishAsync(scope.ServiceProvider,
+                            audiobook, version, files, cancellationToken)];
+                    }
+                    else
+                    {
+                        var downloadImportService = scope.ServiceProvider.GetRequiredService<IDownloadImportService>();
+                        var importOptions = isDirectDownload && string.Equals(
+                            download.GetMetadataString(DirectDownloadMetadataKeys.RequiresArchiveExtraction),
+                            bool.TrueString,
+                            StringComparison.OrdinalIgnoreCase)
+                            ? new DownloadImportOptions(ForceArchiveExtraction: true)
+                            : deferRemoval ? new DownloadImportOptions(DeferSourceRemoval: true)
+                            : null;
+                        results = await downloadImportService.ImportDownloadFilesAsync(
+                            audiobook,
+                            files,
+                            cancellationToken,
+                            importOptions);
+                    }
                 }
                 catch (InvalidOperationException exception)
                 {

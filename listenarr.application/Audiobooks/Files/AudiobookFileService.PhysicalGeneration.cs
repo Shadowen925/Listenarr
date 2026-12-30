@@ -278,6 +278,9 @@ public partial class AudiobookFileService
         var replacement = AudiobookFile.CreateUnresolved(currentFile.Path);
         replacement.AudiobookId = currentFile.AudiobookId;
         replacement.Size = metadataStream.Length;
+        replacement.EmbeddedNarrator = metadata?.EmbeddedNarrator ?? (replaceMetadata ? null : currentFile.EmbeddedNarrator);
+        replacement.EmbeddedLanguage = metadata?.EmbeddedLanguage ?? (replaceMetadata ? null : currentFile.EmbeddedLanguage);
+        replacement.EmbeddedAbridged = metadata?.EmbeddedAbridged ?? (replaceMetadata ? null : currentFile.EmbeddedAbridged);
         replacement.DurationSeconds = replaceMetadata
             ? metadata?.Duration.TotalSeconds
             : Math.Abs(metadata?.Duration.TotalSeconds ?? 0) > double.Epsilon
@@ -418,6 +421,9 @@ public partial class AudiobookFileService
         var clone = AudiobookFile.CreateUnresolved(source.Path);
         clone.AudiobookId = source.AudiobookId;
         clone.Size = source.Size;
+        clone.EmbeddedNarrator = source.EmbeddedNarrator;
+        clone.EmbeddedLanguage = source.EmbeddedLanguage;
+        clone.EmbeddedAbridged = source.EmbeddedAbridged;
         clone.DurationSeconds = source.DurationSeconds;
         clone.Format = source.Format;
         clone.Container = source.Container;

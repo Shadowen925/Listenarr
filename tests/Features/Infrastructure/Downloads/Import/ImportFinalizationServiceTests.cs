@@ -96,6 +96,10 @@ namespace Listenarr.Tests.Features.Infrastructure.Downloads.Import
 
             var finalizedDownload = (await _downloadRepository.GetByIdAsync(download.Id))!;
             Assert.Equal(DownloadStatus.Moved, finalizedDownload.Status);
+            var tracks = await _audiobookFileRepository.GetByAudiobookIdAsync(audiobook.Id);
+            var snapshot = Listenarr.Application.Audiobooks.Files.RecordingSnapshot.FromFiles(tracks);
+            Assert.Equal(snapshot.Version, finalizedDownload.GetMetadataString("VerifiedRecordingVersion"));
+            Assert.Equal(snapshot, (await _audiobookFileRepository.GetRecordingSnapshotsAsync())[audiobook.Id]);
             Assert.Equal(
                 bool.TrueString,
                 finalizedDownload.GetMetadataString(Download.SourceRetainedMetadataKey));

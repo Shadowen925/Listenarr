@@ -83,8 +83,12 @@
       </details>
 
       <div class="activity-summary" aria-live="polite">
-        <span>{{ activeActivityCount }} active</span>
-        <span>{{ attentionActivityCount }} need attention</span>
+        <button type="button" :aria-pressed="!attentionOnly" @click="attentionOnly = false">
+          {{ allActivityItems.length }} total / {{ activeActivityCount }} active
+        </button>
+        <button type="button" :aria-pressed="attentionOnly" @click="attentionOnly = true">
+          {{ attentionActivityCount }} need attention
+        </button>
       </div>
 
       <div v-if="filteredQueue.length > 0" class="activity-list">
@@ -102,11 +106,25 @@
               <span v-else class="activity-title" :title="getDisplayTitle(item)">
                 {{ getDisplayTitle(item) }}
               </span>
+              <div v-if="releaseName(item)" class="release-name" :title="releaseName(item)">
+                {{ releaseName(item) }}
+              </div>
               <div class="activity-meta">
                 <span>{{ item.downloadClient || 'Download client' }}</span>
-                <span v-if="item.activityStage">{{ item.activityStage }}</span>
                 <span
-                  v-if="item.stallState === 'Stalled' && item.automaticReplacementLimit != null"
+                  v-if="
+                    item.activityStage &&
+                    item.activityStage !== displayStatus(item) &&
+                    item.stallState !== 'Stalled'
+                  "
+                  >{{ item.activityStage }}</span
+                >
+                <span
+                  v-if="
+                    item.status.toLowerCase() !== 'paused' &&
+                    item.stallState === 'Stalled' &&
+                    item.automaticReplacementLimit != null
+                  "
                 >
                   {{ replacementSummary(item) }}
                 </span>
@@ -329,6 +347,7 @@
               :downloaded="item.downloaded"
               :total="item.size"
               variant="activity"
+              :show-percentage="false"
               height="small"
               :animating="item.status === 'downloading' || item.status === 'moving'"
             />
@@ -340,7 +359,7 @@
             >
               <span />
             </div>
-            <span v-else class="activity-progress-state">{{ displayStatus(item) }}</span>
+
             <span v-if="activityProgress(item) !== null" class="progress-label">
               {{ displayPercent(activityProgress(item) ?? 0) }}%
             </span>
@@ -843,9 +862,15 @@ const convertDownloadToQueueItem = (download: Download): QueueItem => {
     downloadClientId: download.downloadClientId,
     downloadClientType:
       (download.downloadClientId || '').toString().toUpperCase() === 'DDL' ? 'DDL' : 'external',
+    stallState:
+      typeof download.metadata?.['Stall.State'] === 'string'
+        ? download.metadata['Stall.State']
+        : undefined,
     addedAt: download.startedAt,
     localPath: download.downloadPath,
-    missingFromClient: typeof recoveryState === 'string',
+    missingFromClient: ['RecheckRequired', 'MissingFromClient', 'IdentityUnverified'].includes(
+      String(recoveryState),
+    ),
     recoveryState: typeof recoveryState === 'string' ? recoveryState : undefined,
     selectionReason:
       typeof download.metadata?.SelectionReason === 'string'
@@ -1242,16 +1267,26 @@ const getDisplayTitle = (item: QueueItem): string => {
   return item.title
 }
 
+function releaseName(item: QueueItem) {
+  const title = getDisplayTitle(item)
+  const release = item.title && item.title !== title ? item.title : item.activitySelectedRelease
+  return release && release !== title ? release : ''
+}
+
 // Filter by text search across title, client, status
 const filteredQueue = computed(() => {
   const text = filterText.value.trim().toLowerCase()
-  if (!text) return allActivityItems.value
+  const rows = attentionOnly.value
+    ? allActivityItems.value.filter(needsAttention)
+    : allActivityItems.value
+  if (!text) return rows
 
-  return allActivityItems.value.filter((item) => {
+  return rows.filter((item) => {
     const displayTitle = getDisplayTitle(item)
     return (
       (displayTitle && displayTitle.toLowerCase().includes(text)) ||
       (item.title && item.title.toLowerCase().includes(text)) ||
+      releaseName(item).toLowerCase().includes(text) ||
       (item.downloadClient && item.downloadClient.toLowerCase().includes(text)) ||
       (item.status && item.status.toLowerCase().includes(text)) ||
       (item.quality && item.quality.toLowerCase().includes(text))
@@ -1277,31 +1312,34 @@ const historyClientIds = computed(() =>
   ).sort(),
 )
 
+const attentionOnly = ref(false)
+function needsAttention(item: QueueItem) {
+  return Boolean(
+    ['failed', 'importblocked', 'paused'].includes(item.status.toLowerCase()) ||
+    recoveryAction(item.recoveryState) ||
+    ['ImportFailed', 'NeedsAttention', 'RecoveryPending'].includes(item.recoveryState ?? '') ||
+    item.stallState === 'Stalled' ||
+    item.missingFromClient,
+  )
+}
 const activeActivityCount = computed(
-  () =>
-    allActivityItems.value.filter((item) =>
-      [
-        'queued',
-        'downloading',
-        'paused',
-        'processing',
-        'moving',
-        'importpending',
-        'searching',
-      ].includes(item.status.toLowerCase()),
-    ).length,
-)
-
-const attentionActivityCount = computed(
   () =>
     allActivityItems.value.filter(
       (item) =>
-        ['failed', 'importblocked'].includes(item.status.toLowerCase()) ||
-        recoveryAction(item.recoveryState) ||
-        ['ImportFailed', 'NeedsAttention', 'RecoveryPending'].includes(item.recoveryState ?? '') ||
-        item.stallState === 'Stalled',
+        !needsAttention(item) &&
+        [
+          'queued',
+          'downloading',
+          'paused',
+          'processing',
+          'moving',
+          'importpending',
+          'searching',
+        ].includes(item.status.toLowerCase()),
     ).length,
 )
+
+const attentionActivityCount = computed(() => allActivityItems.value.filter(needsAttention))
 
 const activityProgress = (item: QueueItem): number | null => {
   if (recoveryAction(item.recoveryState)) return null
@@ -1819,6 +1857,7 @@ const displayStatus = (item: QueueItem): string => {
   if (item.replacementState === 'Removing' || item.replacementState === 'Removed')
     return 'Replacing'
   if (item.stallState === 'MissingFromClient') return 'Missing from client'
+  if (item.status.toLowerCase() === 'paused') return 'Paused'
   if (item.stallState === 'Stalled') return 'Stalled'
   if (item.stallState === 'MetadataPending') return 'Retrieving metadata'
   return formatStatus(item.status)
@@ -2154,13 +2193,7 @@ onUnmounted(() => {
   font-size: 0.8rem;
 }
 
-.activity-summary span {
-  padding: 0.25rem 0.55rem;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 999px;
-}
-
-.activity-summary span:last-child {
+.activity-summary button:last-child {
   color: #ffc078;
 }
 
@@ -2173,9 +2206,30 @@ onUnmounted(() => {
   padding: 0.15rem 0.25rem 0.75rem 0;
 }
 
+.activity-summary button {
+  color: inherit;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid #454545;
+  border-radius: 1rem;
+  background: transparent;
+  cursor: pointer;
+}
+.activity-summary button[aria-pressed='true'] {
+  background: #20415d;
+  border-color: #419ce7;
+}
+.activity-row .activity-controls button {
+  font-size: 0.82rem;
+  padding: 0.35rem 0.65rem;
+  min-height: 2rem;
+}
+.activity-row .activity-title {
+  background: transparent;
+  width: fit-content;
+}
 .activity-row {
   min-width: 0;
-  padding: 0.85rem 1rem 0.75rem;
+  padding: 0.6rem 0.85rem;
   border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 0.75rem;
   background: var(--color-surface, #1e1e1e);
@@ -2215,6 +2269,13 @@ a.activity-title:hover {
   color: #4dabf7;
 }
 
+.release-name {
+  color: #c0cbd6;
+  font-size: 0.82rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .activity-meta {
   display: flex;
   min-width: 0;
@@ -2245,7 +2306,7 @@ a.activity-title:hover {
   min-width: 0;
   align-items: center;
   gap: 0.65rem;
-  margin-top: 0.7rem;
+  margin-top: 0.3rem;
 }
 
 .activity-progress-row :deep(.progress-wrapper) {

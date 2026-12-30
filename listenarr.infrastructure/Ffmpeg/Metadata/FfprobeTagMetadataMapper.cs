@@ -21,9 +21,32 @@ namespace Listenarr.Infrastructure.Ffmpeg.Metadata
             metadata.Album = FirstNonEmpty(metadata.Album, GetTag(tags, "album", "ALBUM"));
             metadata.AlbumArtist = FirstNonEmpty(metadata.AlbumArtist, GetTag(tags, "album_artist", "ALBUM_ARTIST", "album artist"));
 
+            // Only use explicit file credits. Artist and composer can describe other contributors.
+            metadata.EmbeddedNarrator ??= Credit(tags, "narrator", "narrated_by", "narrated by", "read_by", "read by", "TXXX:narrator");
+            metadata.EmbeddedLanguage ??= Credit(tags, "language", "TLAN", "TXXX:language");
+            metadata.EmbeddedAbridged ??= GetTag(tags, "abridged", "TXXX:abridged")?.ToLowerInvariant() switch
+            {
+                "true" or "1" or "yes" or "abridged" => true,
+                "false" or "0" or "no" or "unabridged" => false,
+                _ => GetTag(tags, "edition", "abridgement", "abridgment")?.ToLowerInvariant() switch
+                {
+                    "abridged" => true,
+                    "unabridged" => false,
+                    _ => null
+                }
+            };
+
             metadata.TrackNumber ??= ParseNumericTag(tags, "track", "TRACK", "tracknumber", "TRACKNUMBER");
             metadata.DiscNumber ??= ParseNumericTag(tags, "disc", "DISC", "discnumber", "DISCNUMBER");
             metadata.Year ??= ParseNumericTag(tags, "date", "DATE", "year", "YEAR");
+        }
+
+        private static string? Credit(JsonElement tags, params string[] keys)
+        {
+            var value = GetTag(tags, keys);
+            return value is { Length: > 0 and <= 256 } && !value.Any(char.IsControl)
+                && value.ToLowerInvariant() is not ("und" or "unknown" or "n/a" or "undefined")
+                ? value : null;
         }
 
         private static string FirstNonEmpty(params string?[] candidates)
