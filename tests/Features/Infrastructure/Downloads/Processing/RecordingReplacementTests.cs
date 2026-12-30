@@ -1,6 +1,8 @@
 namespace Listenarr.Tests.Features.Infrastructure.Downloads.Processing;
 
-public class RecordingReplacementTests
+[Trait("Name", nameof(RecordingReplacementTests))]
+[Trait("Category", "Infrastructure")]
+public class RecordingReplacementTests : Listenarr.Tests.Common.BaseTests
 {
     [Theory]
     [InlineData("Correct", 90, true)]

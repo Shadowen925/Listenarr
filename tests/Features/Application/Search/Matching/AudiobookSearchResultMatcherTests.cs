@@ -9,6 +9,30 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
     public class AudiobookSearchResultMatcherTests : BaseTests
     {
         [Theory]
+        [InlineData("Shamans Crossing (The Soldier Son Trilogy) - Robin Hobb", "1", true)]
+        [InlineData("Shamans Crossing (The Soldier Son Trilogy) - Robin Hobb", "2", false)]
+        [InlineData("Shamans Crossing (The Soldier Son Trilogy) - Other Writer", "1", false)]
+        [InlineData("Forest Mage (The Soldier Son Trilogy) - Robin Hobb", "1", false)]
+        [InlineData("Shamans Crossing (The Soldier Son Trilogy) - Robin Hobb Complete Trilogy", "1", false)]
+        public void CatalogSeriesSuffixRequiresCorroboration(string release, string number, bool allowed)
+        {
+            var book = new Audiobook
+            {
+                Title = "Shaman's Crossing, Book One of the Soldier Son Trilogy",
+                Authors = ["Robin Hobb"],
+                Series = "Soldier Son Trilogy",
+                SeriesNumber = number
+            };
+            var result = new SearchResult { Title = release, DownloadType = "Torrent" };
+            Assert.Equal(allowed, AudiobookSearchResultMatcher.EvaluateAutomatic(book, result).IsAccepted);
+            Assert.Equal(number == "1", AudiobookSearchQueryPlanner.BuildIndexerQueries(book).Contains("Shamans Crossing"));
+            book.Abridged = true;
+            Assert.False(AudiobookSearchResultMatcher.EvaluateAutomatic(book, result).IsAccepted);
+            result.Abridged = true;
+            Assert.Equal(allowed, AudiobookSearchResultMatcher.EvaluateAutomatic(book, result).IsAccepted);
+        }
+
+        [Theory]
         [InlineData(null, null, null, false)]
         [InlineData(null, "full cast", 227, false)]
         [InlineData(null, null, 129, false)]

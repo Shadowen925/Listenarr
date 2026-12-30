@@ -93,11 +93,10 @@ public class RecordingReviewControllerTests : BaseTests
             var value = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value);
             Assert.Equal(scenario == "stage", value.TryGetProperty("staged", out var staged) && staged.GetBoolean());
             Assert.Equal(scenario == "stage" ? 1 : 0, submit.Invocations.Count);
-            return;
         }
-        submit.VerifyNoOtherCalls();
+        else submit.VerifyNoOtherCalls();
         if (scenario is "durable" or "replaced") jobs.VerifyNoOtherCalls();
-        if (scenario is "valid" or "durable")
+        if (scenario is "valid" or "durable" or "stage" or "unseeded")
         {
             Assert.Equal("id:archive.org/hamlet4", Assert.Single(rejected).ReleaseKey);
             var json = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value);

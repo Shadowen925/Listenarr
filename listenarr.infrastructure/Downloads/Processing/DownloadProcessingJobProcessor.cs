@@ -38,64 +38,7 @@ namespace Listenarr.Infrastructure.Downloads.Processing
         public async Task ProcessQueueAsync(CancellationToken cancellationToken)
         {
             await filesystemReadiness.WaitUntilReadyAsync(cancellationToken);
-
-            using var scope = scopeFactory.CreateScope();
-            var downloadProcessingJobService = scope.ServiceProvider.GetRequiredService<IDownloadProcessingJobService>();
-            var downloadRepository = scope.ServiceProvider.GetRequiredService<IDownloadRepository>();
-            var downloadService = scope.ServiceProvider.GetRequiredService<IDownloadService>();
-
-            var job = await downloadProcessingJobService.GetNextJobAsync();
-            if (job == null)
-            {
-                return;
-            }
-
-            using var logScope = logger.BeginScope(new Dictionary<string, object?>
-            {
-                ["JobId"] = job.Id,
-                ["DownloadId"] = job.DownloadId,
-                ["CorrelationId"] = job.GetOrCreateCorrelationId()
-            });
-            try
-            {
-                await ProcessJobAsync(job, cancellationToken);
-            }
-            catch (DownloadProcessingException exception)
-            {
-                logger.LogError($"Job {job.Id} failed: {exception.Message}");
-                await downloadProcessingJobService.UpdateJobAsync(job.MarkAsFailed(exception.Message));
-            }
-
-            if (job.Status == ProcessingJobStatus.Failed)
-            {
-                // Unable to process import job and retries exceeded
-                var download = await downloadRepository.GetByIdAsync(job.DownloadId);
-                if (download == null)
-                {
-                    logger.LogError($"Download {job.DownloadId} disappeared after job {job.Id} failed");
-                    return;
-                }
-
-                download.Blocked(
-                    "Unable to import the download",
-                    $"See the log of job {job.Id} for more information");
-                if (job.HasCheckpoint("NeedsAttention")
-                    || !string.IsNullOrWhiteSpace(
-                        download.GetMetadataString(Download.RecoveredSourceFilesMetadataKey)))
-                {
-                    download.SetMetadata(
-                        "Recovery.State",
-                        job.HasCheckpoint("NeedsAttention")
-                            ? "NeedsAttention"
-                            : "ImportFailed");
-                    download.SetMetadata(
-                        "Recovery.Reason",
-                        job.ErrorMessage
-                            ?? "Import failed after the configured processing retries were exhausted.");
-                }
-
-                await downloadService.UpdateAsync(download);
-            }
+            await ProcessReadyQueueAsync(cancellationToken);
         }
 
         /// <summary>

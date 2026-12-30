@@ -298,28 +298,6 @@ namespace Listenarr.Application.Search.Matching
             return null;
         }
 
-        private static bool MatchesTitle(Audiobook audiobook, SearchResult result)
-        {
-            var series = SignificantTokens(audiobook.Series);
-            // Catalogs can prefix a title with its author ("Bram Stoker's Dracula")
-            // while the release credits that same author after the title.
-            var bookTitle = audiobook.Title?.Replace('’', '\'').Trim() ?? "";
-            foreach (var author in audiobook.Authors ?? [])
-            {
-                if (!string.IsNullOrWhiteSpace(author)
-                    && bookTitle.StartsWith(author + "'s ", StringComparison.OrdinalIgnoreCase)
-                    && ContainsTitle(result.Title ?? "", author)
-                    && ContainsTitle(result.Title ?? "", bookTitle[(author.Length + 3)..]))
-                {
-                    return true;
-                }
-            }
-            return GetTitleVariants(string.IsNullOrWhiteSpace(audiobook.Title) ? audiobook.Subtitle : audiobook.Title, series)
-                .Any(title => ContainsTitle(result.Title ?? "", title)
-                    || ContainsTitle(result.Subtitle ?? "", title)
-                    || ContainsTitle(result.Album ?? "", title));
-        }
-
         private static (bool Matches, bool Conflicts) EvaluateAuthors(Audiobook audiobook, SearchResult result)
         {
             var expectedAuthors = audiobook.Authors?

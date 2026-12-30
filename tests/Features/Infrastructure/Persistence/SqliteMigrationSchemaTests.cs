@@ -218,7 +218,8 @@ public class SqliteMigrationSchemaTests : BaseTests
                 "20261019193216_AddAutomaticSearchDiagnosticsAndEditionClassification",
                 "20261020034015_AddAutomaticSearchQueryDiagnostics",
                 "20261020060150_AddCompletedDownloadReconciliationSettings",
-                "20261021153915_AddDurableQuickAddOperations"
+                "20261021153915_AddDurableQuickAddOperations",
+                "20261230051534_AddEmbeddedRecordingEvidence"
             ],
             postCanary);
         Assert.Contains("20251124102000_AddMoveJobSourcePath", applied);

@@ -6,6 +6,38 @@ namespace Listenarr.Application.Search.Matching
 {
     public static partial class AudiobookSearchResultMatcher
     {
+        private static bool MatchesTitle(Audiobook audiobook, SearchResult result)
+        {
+            var series = SignificantTokens(audiobook.Series);
+            // Catalogs can prefix a title with its author ("Bram Stoker's Dracula")
+            // while the release credits that same author after the title.
+            var bookTitle = audiobook.Title?.Replace('’', '\'').Trim() ?? "";
+            foreach (var author in audiobook.Authors ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(author)
+                    && bookTitle.StartsWith(author + "'s ", StringComparison.OrdinalIgnoreCase)
+                    && ContainsTitle(result.Title ?? "", author)
+                    && ContainsTitle(result.Title ?? "", bookTitle[(author.Length + 3)..]))
+                {
+                    return true;
+                }
+            }
+            if (AudiobookSearchQueryPlanner.WithoutSeriesSuffix(audiobook) is { } core
+                && SignificantTokens(core).Count >= 2
+                && !SignificantTokens(core).IsSubsetOf(series)
+                && ContainsTitle(result.Title ?? "", core)
+                && ContainsTitle(result.Title ?? "", audiobook.Series!)
+                && EvaluateAuthors(audiobook, result).Matches
+                && (!audiobook.Abridged || MatchesAbridgement(audiobook, result)))
+            {
+                return true;
+            }
+            return GetTitleVariants(string.IsNullOrWhiteSpace(audiobook.Title) ? audiobook.Subtitle : audiobook.Title, series)
+                .Any(title => ContainsTitle(result.Title ?? "", title)
+                    || ContainsTitle(result.Subtitle ?? "", title)
+                    || ContainsTitle(result.Album ?? "", title));
+        }
+
         private static IEnumerable<string> GetTitleVariants(string? title, HashSet<string> series)
         {
             if (string.IsNullOrWhiteSpace(title))

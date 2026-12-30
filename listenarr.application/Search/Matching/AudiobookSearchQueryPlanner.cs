@@ -25,7 +25,7 @@ namespace Listenarr.Application.Search.Matching
         {
             ArgumentNullException.ThrowIfNull(audiobook);
             var title = Clean(audiobook.Title);
-            var core = GetCoreTitle(title);
+            var core = WithoutSeriesSuffix(audiobook) ?? GetCoreTitle(title);
             var author = Clean(audiobook.Authors?.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)));
             var queries = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -81,7 +81,7 @@ namespace Listenarr.Application.Search.Matching
 
             var title = Clean(audiobook.Title);
             var subtitle = Clean(audiobook.Subtitle);
-            var coreTitle = GetCoreTitle(title);
+            var coreTitle = WithoutSeriesSuffix(audiobook) ?? GetCoreTitle(title);
             var bareTitle = StripLeadingArticle(coreTitle);
             var author = Clean(audiobook.Authors?.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)));
             var authorLastName = GetLastName(author);
@@ -115,6 +115,30 @@ namespace Listenarr.Application.Search.Matching
             Add(queries, seen, author);
 
             return queries.Take(Math.Max(1, maxQueries)).ToArray();
+        }
+
+        // Strip only a redundant library label confirmed by both series and position.
+        internal static string? WithoutSeriesSuffix(Audiobook book)
+        {
+            if (string.IsNullOrWhiteSpace(book.Title) || string.IsNullOrWhiteSpace(book.Series)
+                || !int.TryParse(book.SeriesNumber, out var number) || number < 1)
+                return null;
+
+            var separator = book.Title.LastIndexOf(", Book ", StringComparison.OrdinalIgnoreCase);
+            if (separator <= 0) return null;
+            var suffix = book.Title[(separator + 7)..].Trim();
+            var positionEnd = suffix.IndexOf(" of ", StringComparison.OrdinalIgnoreCase);
+            if (positionEnd <= 0 || !string.Equals(StripLeadingArticle(suffix[(positionEnd + 4)..].Trim()),
+                StripLeadingArticle(book.Series.Trim()), StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var position = suffix[..positionEnd].Trim();
+            string[] words = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+            if (int.TryParse(position, out var digit) ? digit != number :
+                number >= words.Length || !string.Equals(position, words[number], StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            return book.Title[..separator].Trim();
         }
 
         public static string? GetCoreTitle(string? title)
