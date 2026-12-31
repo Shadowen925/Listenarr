@@ -9,6 +9,12 @@ public sealed class IndexerRouteTimeoutException(TimeSpan retryAfter, Exception?
     public TimeSpan RetryAfter { get; } = retryAfter;
 }
 
+public sealed class IndexerRateLimitException(TimeSpan retryAfter)
+    : HttpRequestException("Indexer rate limit reached.", null, System.Net.HttpStatusCode.TooManyRequests)
+{
+    public TimeSpan RetryAfter { get; } = retryAfter;
+}
+
 public sealed record IndexerHealthSnapshot(
     int IndexerId, int ConsecutiveFailures, DateTimeOffset? RetryAt,
     DateTimeOffset? LastSuccessAt, DateTimeOffset? LastFailureAt,

@@ -129,28 +129,32 @@ public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    [Fact]
-    public async Task RouteTimeout_UsesEarlierProbeAcrossScopes()
+    [Theory]
+    [InlineData(false, "HTTP 503", 2)]
+    [InlineData(true, "HTTP 429", 60)]
+    public async Task ProviderRetryWindow_AppliesAcrossScopes(bool rateLimited, string reason, int minutes)
     {
         var clock = new Clock();
         var health = new IndexerSearchHealth(clock);
         var repository = new Mock<IIndexerRepository>();
-        repository.Setup(r => r.GetEnabledAsync(true, It.IsAny<CancellationToken>()))
+        repository.Setup(r => r.GetEnabledAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([new Indexer { Id = 42, Name = "Jackett", Implementation = "Torznab" }]);
         var provider = new Mock<IIndexerSearchProvider>();
         provider.SetupGet(p => p.IndexerType).Returns("Torznab");
         provider.Setup(p => p.SearchAsync(It.IsAny<Indexer>(), It.IsAny<string>(), null, It.IsAny<SearchRequest?>()))
-            .ThrowsAsync(new IndexerRouteTimeoutException(TimeSpan.FromMinutes(2),
+            .ThrowsAsync(rateLimited
+                ? new IndexerRateLimitException(TimeSpan.FromHours(1))
+                : new IndexerRouteTimeoutException(TimeSpan.FromMinutes(2),
                 new HttpRequestException("private data", null, System.Net.HttpStatusCode.ServiceUnavailable)));
-        Task<IndexerSearchBatch> Search() => CreateWorkflow(repository.Object, [provider.Object], health)
-            .SearchIndexersWithDiagnosticsAsync("Book", isAutomaticSearch: true);
+        Task<IndexerSearchBatch> Search(bool automatic = true) => CreateWorkflow(repository.Object, [provider.Object], health)
+            .SearchIndexersWithDiagnosticsAsync("Book", isAutomaticSearch: automatic);
 
         for (var i = 0; i < 6; i++)
         {
-            Assert.Equal("HTTP 503", (await Search()).IndexerOutcomes.Single().FailureReason);
-            Assert.Equal(clock.Now.AddMinutes(2), Assert.Single(health.Snapshot()).RetryAt);
+            Assert.Equal(reason, (await Search(automatic: false)).IndexerOutcomes.Single().FailureReason);
+            Assert.Equal(clock.Now.AddMinutes(minutes), Assert.Single(health.Snapshot()).RetryAt);
             Assert.Equal("IndexerCoolingDown", (await Search()).IndexerOutcomes.Single().FailureReason);
-            clock.Now = clock.Now.AddMinutes(2);
+            clock.Now = clock.Now.AddMinutes(minutes);
         }
     }
 

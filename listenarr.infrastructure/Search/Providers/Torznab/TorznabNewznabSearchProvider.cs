@@ -78,7 +78,7 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                 xmlContent = await _requests.FetchAsync(url, () => FetchAsync(url, indexer, fetchToken), fetchToken);
             }
             catch (HttpRequestException ex) when (routes != null && !token.IsCancellationRequested
-                && (ex.StatusCode == null || (int)ex.StatusCode >= 500))
+                && (ex is IndexerRateLimitException || ex.StatusCode == null || (int)ex.StatusCode >= 500))
             {
                 throw routes.BackupFailed(indexer.Id, ex);
             }
@@ -118,6 +118,15 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
         if (!response.IsSuccessStatusCode)
         {
             _logger.LogWarning("Indexer {Name} returned status {Status}", indexer.Name, response.StatusCode);
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            {
+                var retry = response.Headers.RetryAfter;
+                var delay = retry?.Delta ?? (retry?.Date - (response.Headers.Date ?? DateTimeOffset.UtcNow));
+                // Pause even the first rejected request, without allowing an invalid date to disable the feed indefinitely.
+                throw new IndexerRateLimitException(delay is { } wait && wait > TimeSpan.Zero
+                    ? TimeSpan.FromSeconds(Math.Min(wait.TotalSeconds, 86400))
+                    : TimeSpan.FromMinutes(5));
+            }
             throw new HttpRequestException(
                 $"Indexer returned HTTP {(int)response.StatusCode}.",
                 null,

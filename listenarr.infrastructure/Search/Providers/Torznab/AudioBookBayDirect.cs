@@ -44,9 +44,10 @@ public sealed partial class AudioBookBayDirect(
             if (!_backupFailures.TryGetValue(id, out var state) || state.RetryAt <= now)
             {
                 var minutes = state.Failures switch { 0 => 5, 1 => 10, 2 => 20, _ => 30 };
-                state = (state.Failures + 1, now.AddMinutes(minutes));
+                var delay = error is IndexerRateLimitException limit ? limit.RetryAfter : TimeSpan.FromMinutes(minutes);
+                state = (state.Failures + 1, now + delay);
                 _backupFailures[id] = state;
-                logger.LogWarning("AudioBook Bay backup unavailable for {Minutes} minutes. Direct probes remain enabled", minutes);
+                logger.LogWarning("AudioBook Bay backup unavailable until {RetryAt}. Direct probes remain enabled", state.RetryAt);
             }
             return NextProbe(state.RetryAt, error);
         }

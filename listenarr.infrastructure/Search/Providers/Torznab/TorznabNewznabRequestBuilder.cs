@@ -21,8 +21,9 @@ namespace Listenarr.Infrastructure.Search.Providers.Torznab;
 
 internal static class TorznabNewznabRequestBuilder
 {
-    internal static bool IsAudiobookOnlyTorznab(Indexer indexer) =>
-        string.Equals(indexer.Implementation, "Torznab", StringComparison.OrdinalIgnoreCase)
+    internal static bool IsAudiobookOnlyFeed(Indexer indexer) =>
+        (string.Equals(indexer.Implementation, "Torznab", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(indexer.Implementation, "Newznab", StringComparison.OrdinalIgnoreCase))
         && indexer.Categories?.Trim() == "3030";
 
     public static string BuildUrl(Indexer indexer, string query, string? category)
@@ -52,7 +53,7 @@ internal static class TorznabNewznabRequestBuilder
         }
 
         // Add categories if specified
-        if (IsAudiobookOnlyTorznab(indexer))
+        if (IsAudiobookOnlyFeed(indexer))
         {
             queryParams.Add("cat=3030");
         }

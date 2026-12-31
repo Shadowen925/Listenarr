@@ -172,7 +172,7 @@ public class IndexerSearchWorkflow
                 _ => ex.GetType().Name
             };
             _health.Record(indexer.Id, timer.ElapsedMilliseconds, null, reason,
-                route?.RetryAfter);
+                route?.RetryAfter ?? (ex as IndexerRateLimitException)?.RetryAfter);
             _logger.LogWarning("Indexer {Name} failed after {Duration} ms ({FailureType})",
                 indexer.Name, timer.ElapsedMilliseconds, reason);
             return (

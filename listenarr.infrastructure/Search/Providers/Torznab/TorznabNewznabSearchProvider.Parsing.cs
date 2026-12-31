@@ -81,7 +81,7 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                     {
                         result.Category = "3030";
                     }
-                    else if (TorznabNewznabRequestBuilder.IsAudiobookOnlyTorznab(indexer))
+                    else if (TorznabNewznabRequestBuilder.IsAudiobookOnlyFeed(indexer))
                     {
                         // A feed may ignore cat=3030. Do not assume unclassified releases are books.
                         continue;
