@@ -25,7 +25,7 @@ namespace Listenarr.Application.Search.Matching
         {
             ArgumentNullException.ThrowIfNull(audiobook);
             var title = Clean(audiobook.Title);
-            var core = WithoutSeriesSuffix(audiobook) ?? GetCoreTitle(title);
+            var core = SearchTitle(audiobook, title);
             var author = Clean(audiobook.Authors?.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)));
             var queries = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -81,7 +81,7 @@ namespace Listenarr.Application.Search.Matching
 
             var title = Clean(audiobook.Title);
             var subtitle = Clean(audiobook.Subtitle);
-            var coreTitle = WithoutSeriesSuffix(audiobook) ?? GetCoreTitle(title);
+            var coreTitle = SearchTitle(audiobook, title);
             var bareTitle = StripLeadingArticle(coreTitle);
             var author = Clean(audiobook.Authors?.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)));
             var authorLastName = GetLastName(author);
@@ -118,6 +118,18 @@ namespace Listenarr.Application.Search.Matching
         }
 
         // Strip only a redundant library label confirmed by both series and position.
+        private static string? SearchTitle(Audiobook book, string? title)
+        {
+            var colon = title?.IndexOf(':') ?? -1;
+            if (title != null && colon > 0 &&
+                AudiobookSearchResultMatcher.IsSeriesPrefix(title[..colon], book.Series) &&
+                Clean(title[(colon + 1)..]) is { } volume)
+            {
+                return GetCoreTitle(volume);
+            }
+            return WithoutSeriesSuffix(book) ?? GetCoreTitle(title);
+        }
+
         internal static string? WithoutSeriesSuffix(Audiobook book)
         {
             if (string.IsNullOrWhiteSpace(book.Title) || string.IsNullOrWhiteSpace(book.Series)

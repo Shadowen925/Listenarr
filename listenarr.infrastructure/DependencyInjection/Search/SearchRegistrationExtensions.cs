@@ -22,8 +22,9 @@ internal static class SearchRegistrationExtensions
             client.Timeout = TimeSpan.FromSeconds(10);
             client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Listenarr/1.0");
-        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
+            ConnectTimeout = TimeSpan.FromSeconds(4),
             AllowAutoRedirect = false,
             UseCookies = false
         });

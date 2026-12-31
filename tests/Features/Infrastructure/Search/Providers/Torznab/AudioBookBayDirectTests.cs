@@ -25,6 +25,45 @@ public sealed class AudioBookBayDirectTests : BaseTests
             new(new DelegatingHandlerMock((request, _) => Task.FromResult(respond(request))));
     }
 
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task DirectCanRecoverBeforeJackett_AndProbesDoNotPostponeBackup()
+    {
+        var clock = new Clock();
+        var count = 0;
+        var direct = new AudioBookBayDirect(new Factory(request =>
+            request.RequestUri!.Query.Contains("gift")
+                ? new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                    """<div class="post"><div class="postTitle"><h2><a href="/abss/gift/">The Gift</a></h2></div></div>""")
+                }
+                : new(HttpStatusCode.ServiceUnavailable)), clock, NullLogger<AudioBookBayDirect>.Instance);
+        using var http = new HttpClient(new DelegatingHandlerMock((_, _) =>
+            Task.FromResult(++count == 1 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<rss><channel><item><title>Backup</title><link>magnet:?xt=1</link></item></channel></rss>")
+                })));
+        var provider = new TorznabNewznabSearchProvider(http, NullLogger<TorznabNewznabSearchProvider>.Instance, direct: direct);
+        var error = await Assert.ThrowsAsync<IndexerRouteTimeoutException>(() => provider.SearchAsync(Feed(), "One"));
+        Assert.Equal(TimeSpan.FromMinutes(2), error.RetryAfter);
+        clock.Now = clock.Now.AddMinutes(2);
+        Assert.Equal("The Gift", Assert.Single(await provider.SearchAsync(Feed(), "Gift")).Title);
+        clock.Now = clock.Now.AddMinutes(2);
+        error = await Assert.ThrowsAsync<IndexerRouteTimeoutException>(() => provider.SearchAsync(Feed(), "Two"));
+        Assert.Equal(TimeSpan.FromMinutes(1), error.RetryAfter);
+        Assert.Equal(1, count);
+        clock.Now = clock.Now.AddMinutes(1);
+        Assert.Equal("Backup", Assert.Single(await provider.SearchAsync(Feed(), "Three")).Title);
+        Assert.Equal(2, count);
+    }
+
     [Theory]
     [InlineData("Written by <a>O. Henry</a><br>Read by Jane Doe", "O. Henry", "Jane Doe")]
     [InlineData("Shared by O. Henry<br>Keywords: O. Henry", "", null)]
@@ -65,6 +104,27 @@ public sealed class AudioBookBayDirectTests : BaseTests
         var result = Assert.Single((await direct.TrySearchAsync(Feed(), "the gift", default))!);
         Assert.Equal(2, calls);
         Assert.Equal(author, result.Artist);
+    }
+
+    [Fact]
+    public async Task CancellingBackupDoesNotPauseTheNextSearch()
+    {
+        using var cancel = new CancellationTokenSource();
+        var direct = new AudioBookBayDirect(new Factory(_ => new(HttpStatusCode.ServiceUnavailable)),
+            TimeProvider.System, NullLogger<AudioBookBayDirect>.Instance);
+        using var http = new HttpClient(new DelegatingHandlerMock((_, ct) =>
+        {
+            cancel.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<rss><channel><item><title>Backup</title><link>magnet:?xt=1</link></item></channel></rss>")
+            });
+        }));
+        var provider = new TorznabNewznabSearchProvider(http, NullLogger<TorznabNewznabSearchProvider>.Instance, direct: direct);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            provider.SearchAsync(Feed(), "First", request: new SearchRequest().ForIndexer(cancel.Token)));
+        Assert.Equal("Backup", Assert.Single(await provider.SearchAsync(Feed(), "Second")).Title);
     }
 
     [Fact]

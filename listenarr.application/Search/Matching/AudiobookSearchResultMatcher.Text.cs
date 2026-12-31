@@ -54,12 +54,20 @@ namespace Listenarr.Application.Search.Matching
                 if (!string.IsNullOrWhiteSpace(core))
                 {
                     // A series prefix alone also matches packs and sibling books.
-                    var tokens = SignificantTokens(core);
-                    yield return tokens.Count > 0 && tokens.IsSubsetOf(series)
+                    yield return IsSeriesPrefix(core, series)
                         ? trimmed[(colon + 1)..].Trim()
                         : core;
                 }
             }
+        }
+
+        internal static bool IsSeriesPrefix(string prefix, string? series) =>
+            IsSeriesPrefix(prefix, SignificantTokens(series));
+
+        private static bool IsSeriesPrefix(string prefix, HashSet<string> series)
+        {
+            var tokens = SignificantTokens(prefix);
+            return tokens.Count > 0 && tokens.IsSubsetOf(series);
         }
 
         private static HashSet<string> SignificantTokens(string? value) =>

@@ -60,11 +60,15 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
             _logger.LogDebug("Indexer API URL: {Url}", redactedUrl);
 
             var token = request?.IndexerToken ?? CancellationToken.None;
-            if (_direct != null && await _direct.TrySearchAsync(indexer, query, token) is { } listings)
+            var directFirst = AudioBookBayDirect.Enabled(indexer);
+            var routes = directFirst ? _direct : null;
+            if (routes != null && await routes.TrySearchAsync(indexer, query, token) is { } listings)
             {
                 return listings;
             }
-            using var backup = AudioBookBayDirect.Enabled(indexer)
+            token.ThrowIfCancellationRequested();
+            routes?.CheckBackup(indexer.Id);
+            using var backup = directFirst
                 ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
             backup?.CancelAfter(BackupTimeout);
             var fetchToken = backup?.Token ?? token;
@@ -73,13 +77,21 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
             {
                 xmlContent = await _requests.FetchAsync(url, () => FetchAsync(url, indexer, fetchToken), fetchToken);
             }
-            catch (OperationCanceledException) when (backup?.IsCancellationRequested == true && !token.IsCancellationRequested)
+            catch (HttpRequestException ex) when (routes != null && !token.IsCancellationRequested
+                && (ex.StatusCode == null || (int)ex.StatusCode >= 500))
             {
+                throw routes.BackupFailed(indexer.Id, ex);
+            }
+            catch (OperationCanceledException ex) when (backup?.IsCancellationRequested == true && !token.IsCancellationRequested)
+            {
+                if (routes != null)
+                    throw routes.BackupFailed(indexer.Id, ex);
                 throw new TimeoutException("AudioBook Bay backup timed out.");
             }
 
             // Parse Torznab/Newznab XML response
             var results = await ParseTorznabResponseAsync(xmlContent, indexer, token);
+            routes?.BackupSucceeded(indexer.Id);
 
             _logger.LogInformation("Indexer {Name} returned {Count} results", indexer.Name, results.Count);
             return results;

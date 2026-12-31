@@ -17,6 +17,48 @@ public sealed partial class AudioBookBayDirect(
     private readonly SemaphoreSlim _gate = new(1);
     private DateTimeOffset _retryAt;
 
+    private readonly object _routeLock = new();
+    private readonly Dictionary<int, (int Failures, DateTimeOffset RetryAt)> _backupFailures = [];
+
+    internal void CheckBackup(int id)
+    {
+        lock (_routeLock)
+        {
+            if (_backupFailures.TryGetValue(id, out var state) && state.RetryAt > clock.GetUtcNow())
+                throw NextProbe(state.RetryAt);
+        }
+    }
+
+    internal void BackupSucceeded(int id)
+    {
+        lock (_routeLock)
+            _backupFailures.Remove(id);
+    }
+
+    internal IndexerRouteTimeoutException BackupFailed(int id, Exception error)
+    {
+        lock (_routeLock)
+        {
+            var now = clock.GetUtcNow();
+            // Concurrent requests can share a single failed Jackett fetch.
+            if (!_backupFailures.TryGetValue(id, out var state) || state.RetryAt <= now)
+            {
+                var minutes = state.Failures switch { 0 => 5, 1 => 10, 2 => 20, _ => 30 };
+                state = (state.Failures + 1, now.AddMinutes(minutes));
+                _backupFailures[id] = state;
+                logger.LogWarning("AudioBook Bay backup unavailable for {Minutes} minutes. Direct probes remain enabled", minutes);
+            }
+            return NextProbe(state.RetryAt, error);
+        }
+    }
+
+    private IndexerRouteTimeoutException NextProbe(DateTimeOffset backupAt, Exception? error = null)
+    {
+        var remaining = backupAt - clock.GetUtcNow();
+        var direct = TimeSpan.FromMinutes(2);
+        return new(remaining > TimeSpan.Zero && remaining < direct ? remaining : direct, error);
+    }
+
     internal static bool Enabled(Indexer indexer)
     {
         if (!string.Equals(indexer.Implementation, "Torznab", StringComparison.OrdinalIgnoreCase)
@@ -76,7 +118,7 @@ public sealed partial class AudioBookBayDirect(
                 ex is HttpRequestException or InvalidDataException or OperationCanceledException or RegexMatchTimeoutException)
             {
                 _retryAt = clock.GetUtcNow().AddMinutes(2);
-                logger.LogWarning("Direct AudioBook Bay search failed ({Failure}). Trying Jackett",
+                logger.LogWarning("Direct AudioBook Bay search failed ({Failure}). Checking backup availability",
                     ex is HttpRequestException { StatusCode: { } code } ? $"HTTP {(int)code}" : ex.GetType().Name);
             }
             finally

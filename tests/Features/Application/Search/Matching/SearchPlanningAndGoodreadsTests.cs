@@ -9,6 +9,19 @@ namespace Listenarr.Tests.Features.Application.Search.Matching
     [Trait("Category", "Application")]
     public class SearchPlanningAndGoodreadsTests : BaseTests
     {
+        [Fact]
+        public void Recovery_SearchesVolumeAfterConfirmedSeriesPrefix()
+        {
+            var book = new Audiobook { Title = "The Farseer: Assassin's Apprentice", Series = "Farseer Trilogy", Authors = ["Robin Hobb"] };
+            var recovery = AudiobookSearchQueryPlanner.BuildIndexerQueries(book, recovery: true);
+            Assert.Contains("Assassins Apprentice", recovery);
+            Assert.Contains("Hobb Apprentice", recovery);
+            Assert.DoesNotContain("The Farseer", recovery);
+            Assert.Contains("Assassin's Apprentice Robin Hobb", AudiobookSearchQueryPlanner.Build(book));
+            book.Series = "Another Series";
+            Assert.Contains("The Farseer", AudiobookSearchQueryPlanner.BuildIndexerQueries(book, recovery: true));
+        }
+
         [Theory]
         [InlineData("Hobb - Farseer - Book 03 - Assassins Quest - Robin Hobb [MP3]", true)]
         [InlineData("Fitz and the Fool 02 - Fools Quest - Robin Hobb [MP3]", false)]

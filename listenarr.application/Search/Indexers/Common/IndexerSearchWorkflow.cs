@@ -162,7 +162,8 @@ public class IndexerSearchWorkflow
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException))
         {
-            var reason = ex switch
+            var route = ex as IndexerRouteTimeoutException;
+            var reason = (route?.InnerException ?? ex) switch
             {
                 UnsupportedIndexerProviderException => "UnsupportedIndexerImplementation",
                 OperationCanceledException or TimeoutException => "IndexerTimeout",
@@ -170,7 +171,8 @@ public class IndexerSearchWorkflow
                 InvalidDataException or System.Xml.XmlException => "InvalidIndexerResponse",
                 _ => ex.GetType().Name
             };
-            _health.Record(indexer.Id, timer.ElapsedMilliseconds, null, reason);
+            _health.Record(indexer.Id, timer.ElapsedMilliseconds, null, reason,
+                route?.RetryAfter);
             _logger.LogWarning("Indexer {Name} failed after {Duration} ms ({FailureType})",
                 indexer.Name, timer.ElapsedMilliseconds, reason);
             return (
