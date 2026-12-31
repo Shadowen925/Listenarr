@@ -299,6 +299,7 @@ namespace Listenarr.Domain.Search
                 Format = result.Format,
                 Score = result.Score,
                 Size = result.Size,
+                Narrator = result.Narrator,
                 // Only populate peer counts for torrent results; usenet/ddl should not show peers
                 Seeders = string.Equals(result.DownloadType, "Torrent", StringComparison.OrdinalIgnoreCase) ? result.Seeders : null,
                 Leechers = string.Equals(result.DownloadType, "Torrent", StringComparison.OrdinalIgnoreCase) ? result.Leechers : null,
@@ -337,6 +338,8 @@ namespace Listenarr.Domain.Search
                 Format = result.Format,
                 Score = result.Score,
                 Size = result.Size,
+                Narrator = result.Narrator,
+                Language = result.Language,
                 Seeders = result.Seeders,
                 Leechers = result.Leechers,
                 MagnetLink = result.MagnetLink,

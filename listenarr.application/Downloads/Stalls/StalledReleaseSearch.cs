@@ -16,16 +16,18 @@ public sealed class StalledReleaseSearch(
     internal ReplacementSearchSummary Summary { get; } = new();
     public string DownloadId => downloadId;
     public bool Expired => clock.GetUtcNow() - _started >= TimeSpan.FromMinutes(5);
+    private bool _usenet;
     internal string? CurrentQuery { get; private set; }
 
     internal Task<List<IndexerSearchResult>> GetOrStart(string query, CancellationToken stoppingToken)
     {
-        if (_lookup != null && CurrentQuery == query)
+        if (_lookup != null && CurrentQuery == query && _usenet == Summary.UsenetOnly)
         {
             return _lookup;
         }
 
         CurrentQuery = query;
+        _usenet = Summary.UsenetOnly;
         _started = clock.GetUtcNow();
         _lookup = RunAsync(query, stoppingToken);
         // A resumed transfer may discard this search before the next poll observes a failure.

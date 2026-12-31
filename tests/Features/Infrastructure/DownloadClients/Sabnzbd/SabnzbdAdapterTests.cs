@@ -26,6 +26,26 @@ namespace Listenarr.Tests.Features.Infrastructure.DownloadClients.Sabnzbd
 {
     public class SabnzbdAdapterTests : BaseTests
     {
+        [Theory]
+        [InlineData("""{}""")]
+        [InlineData("""{"nzo_ids":[]}""")]
+        [InlineData("""{"nzo_ids":[null]}""")]
+        [InlineData("""{"nzo_ids":[""]}""")]
+        [InlineData("""{"nzo_ids":["one","two"]}""")]
+        [InlineData("""{"status":false,"nzo_ids":["one"]}""")]
+        public void Submission_RefusesUnconfirmedQueueIds(string json)
+        {
+            using var reply = System.Text.Json.JsonDocument.Parse(json);
+            Assert.Throws<DownloadClientSubmissionException>(() => SabnzbdAddWorkflow.ConfirmedJobId(reply.RootElement));
+        }
+
+        [Fact]
+        public void Submission_PreservesConfirmedQueueId()
+        {
+            using var reply = System.Text.Json.JsonDocument.Parse("""{"status":true,"nzo_ids":["SABnzbd_nzo_1"]}""");
+            Assert.Equal("SABnzbd_nzo_1", SabnzbdAddWorkflow.ConfirmedJobId(reply.RootElement));
+        }
+
         private DownloadClientConfiguration _client = null!;
         private SabnzbdApiMock sabnzbdApiMock = null!;
 

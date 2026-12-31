@@ -43,7 +43,8 @@ namespace Listenarr.Application.Downloads.Stalls
         IReleaseRejectionRepository rejections,
         DownloadEventRecorder events,
         TimeProvider timeProvider,
-        ILogger<DownloadReplacementService> logger)
+        ILogger<DownloadReplacementService> logger,
+        IConfigurationService? configuration = null)
     {
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> Locks = new(StringComparer.OrdinalIgnoreCase);
 

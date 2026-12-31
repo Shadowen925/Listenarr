@@ -51,7 +51,7 @@ public sealed record TrustedDownloadCandidate(
     internal string? SelectionReason { get; init; }
 
     // Server-only. Never fetch a replacement URL again after retiring the original.
-    internal PreparedTorrentSubmission? PreparedReplacement { get; init; }
+    internal PreparedDownloadSubmission? PreparedReplacement { get; init; }
 }
 
 public abstract record PreparedDownloadSubmission(

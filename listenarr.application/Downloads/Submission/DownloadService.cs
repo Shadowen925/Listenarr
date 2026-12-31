@@ -165,7 +165,7 @@ namespace Listenarr.Application.Downloads.Submission
             }
 
             var prepared = candidate.PreparedReplacement ?? await submissionPreparer.PrepareAsync(candidate, downloadId);
-            if (candidate.ReplacementVersion != null)
+            if (candidate.ReplacementVersion != null && candidate.PreparedReplacement is not PreparedUsenetSubmission)
             {
                 if (prepared is not PreparedTorrentSubmission stage || string.IsNullOrWhiteSpace(stage.InfoHash)
                     || audiobookId is not int target ||

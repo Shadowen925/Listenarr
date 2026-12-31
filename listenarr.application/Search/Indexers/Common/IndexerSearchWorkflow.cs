@@ -64,7 +64,8 @@ public class IndexerSearchWorkflow
             ? request.UnavailableTorrentIndexers : null;
         var batch = await SearchIndexersWithDiagnosticsAsync(query, category, isAutomaticSearch, request, unavailable);
         unavailable?.UnionWith(batch.IndexerOutcomes.Where(o => o.Status == "Failed").Select(o => o.IndexerId));
-        if (batch.IndexerOutcomes.Count > 0
+        // Recovery records failed feeds in its summary and can still try another protocol.
+        if (unavailable == null && batch.IndexerOutcomes.Count > 0
             && batch.IndexerOutcomes.All(outcome => outcome.Status == "Failed"))
         {
             if (isAutomaticSearch)
@@ -88,7 +89,11 @@ public class IndexerSearchWorkflow
         var indexers = await _indexerRepository.GetEnabledAsync(isAutomaticSearch);
         if (isAutomaticSearch && request?.StallRecoveryToken != null)
         {
-            indexers = indexers.Where(indexer => string.Equals(indexer.Type, "Torrent", StringComparison.OrdinalIgnoreCase)).ToList();
+            indexers = indexers.Where(indexer => request.StallUsenetOnly
+                ? string.Equals(indexer.Type, "Usenet", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(indexer.Implementation, "Newznab", StringComparison.OrdinalIgnoreCase)
+                    && indexer.Categories?.Trim() == "3030"
+                : string.Equals(indexer.Type, "Torrent", StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
         if (excludedIndexerIds is { Count: > 0 })

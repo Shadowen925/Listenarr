@@ -184,6 +184,9 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                                     }
                                 }
                                 break;
+                            case "narrator":
+                                result.Narrator = value;
+                                break;
                             case "grabs":
                                 if (int.TryParse(value, out var grabs))
                                     result.Grabs = grabs;

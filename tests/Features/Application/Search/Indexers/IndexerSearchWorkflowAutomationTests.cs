@@ -194,6 +194,27 @@ public sealed class IndexerSearchWorkflowAutomationTests : BaseTests
     }
 
     [Fact]
+    public async Task Recovery_OnlyQueriesAutomaticAudiobookNewznabDuringFallback()
+    {
+        var repository = new Mock<IIndexerRepository>();
+        repository.Setup(r => r.GetEnabledAsync(true, It.IsAny<CancellationToken>())).ReturnsAsync([
+            new Indexer { Id = 1, Type = "Torrent", Implementation = "Torznab" },
+            new Indexer { Id = 2, Type = "Usenet", Implementation = "Newznab", Categories = "3030" },
+            new Indexer { Id = 3, Type = "Usenet", Implementation = "Newznab", Categories = "3000" },
+            new Indexer { Id = 4, Type = "Usenet", Implementation = "Custom", Categories = "3030" }
+        ]);
+        var provider = new Mock<IIndexerSearchProvider>();
+        provider.SetupGet(p => p.IndexerType).Returns("Torznab");
+        provider.Setup(p => p.SearchAsync(It.IsAny<Indexer>(), It.IsAny<string>(), null, It.IsAny<SearchRequest?>()))
+            .ReturnsAsync(new List<IndexerSearchResult>());
+        var workflow = CreateWorkflow(repository.Object, [provider.Object]);
+        var request = new SearchRequest { StallRecoveryToken = CancellationToken.None, StallUsenetOnly = true };
+        var batch = await workflow.SearchIndexersWithDiagnosticsAsync("Book", isAutomaticSearch: true, request: request);
+        Assert.Equal(2, Assert.Single(batch.IndexerOutcomes).IndexerId);
+        repository.Verify(r => r.GetEnabledAsync(false, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task Recovery_SkipsFailedFeedOnlyForRemainingVariantsAndReportsPartialCoverage()
     {
         var repository = new Mock<IIndexerRepository>();

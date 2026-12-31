@@ -65,20 +65,23 @@ namespace Listenarr.Application.Downloads.Stalls
                     return await DeferAsync(download, policy, "The audiobook has no quality profile, so alternatives cannot be searched.");
                 }
 
+                if (!audiobook.Monitored || audiobook.Files is { Count: > 0 })
+                    return await DeferAsync(download, policy, "Automatic replacement skipped. Book is unmonitored or already has library files.");
+
                 var summary = pendingSearch?.Summary ?? new ReplacementSearchSummary();
+                string? sabId = null;
                 TrustedDownloadCandidate? candidate;
                 try
                 {
                     using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     budget.CancelAfter(TimeSpan.FromSeconds(pendingSearch == null ? 195 : 25));
                     var waiting = false;
-                    var request = summary.CreateRequest(budget.Token);
                     var excluded = await GetExcludedReleasesAsync(audiobookId, download, ct);
                     async Task<TrustedDownloadCandidate?> FindAlternativeAsync(string query, bool hasNext)
                     {
                         budget.Token.ThrowIfCancellationRequested();
                         var lookup = pendingSearch?.GetOrStart(query, ct)
-                            ?? searchService.SearchIndexersAsync(query, isAutomaticSearch: true, request: request);
+                            ?? searchService.SearchIndexersAsync(query, isAutomaticSearch: true, request: summary.CreateRequest(budget.Token));
                         if (pendingSearch != null && !lookup.IsCompleted)
                         {
                             waiting = true;
@@ -86,6 +89,9 @@ namespace Listenarr.Application.Downloads.Stalls
                         }
                         var results = await lookup;
                         budget.Token.ThrowIfCancellationRequested();
+                        if (summary.UsenetOnly)
+                            return await SelectUsenetAsync(audiobook, results, excluded, summary, budget.Token);
+
                         var comparing = summary.Fallback.Count > 0;
                         var eligible = summary.Fallback.Where(result => !excluded.Matches(result)
                             && AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted).ToList();
@@ -162,7 +168,8 @@ namespace Listenarr.Application.Downloads.Stalls
 
                     // Broad title fallback still goes through identity, quality and ownership checks.
                     var queries = AudiobookSearchQueryPlanner.BuildIndexerQueries(audiobook, recovery: true).ToList();
-                    var start = pendingSearch?.CurrentQuery is string currentQuery ? queries.IndexOf(currentQuery) : 0;
+                    var start = summary.UsenetOnly ? queries.Count :
+                        pendingSearch?.CurrentQuery is string currentQuery ? queries.IndexOf(currentQuery) : 0;
                     if (start < 0)
                     {
                         return new(ReplacementOutcomeKind.Skipped, "Search metadata changed. Waiting for the next poll.");
@@ -173,6 +180,22 @@ namespace Listenarr.Application.Downloads.Stalls
                     {
                         candidate = await FindAlternativeAsync(queries[i], i + 1 < queries.Count);
                     }
+                    if (!waiting && candidate == null && configuration != null
+                        && policy.CleanupBehavior == StalledDownloadPolicy.CleanupRemove
+                        && client.Type.Equals("deluge", StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrWhiteSpace(audiobook.Title))
+                    {
+                        var targets = (await configuration.GetDownloadClientConfigurationsAsync())
+                            .Where(c => c.IsEnabled && c.Type.Equals("sabnzbd", StringComparison.OrdinalIgnoreCase))
+                            .ToList();
+                        if (targets.Count == 1 && !string.IsNullOrWhiteSpace(targets[0].Id))
+                        {
+                            sabId = targets[0].Id;
+                            summary.UsenetOnly = true;
+                            candidate = await FindAlternativeAsync(AudiobookSearchQueryPlanner.SearchTitle(audiobook, audiobook.Title.Trim()) ?? audiobook.Title.Trim(), false);
+                        }
+                    }
+
                     if (waiting)
                     {
                         return new(ReplacementOutcomeKind.Searching, "Searching indexers for an alternative release.");
@@ -238,7 +261,7 @@ namespace Listenarr.Application.Downloads.Stalls
                 await events.RecordAsync(DownloadEventTypes.ReplacementSelected, download, message: $"Selected '{candidate.Title}'", releaseId: candidate.Id, ct: ct);
                 if (mode == DownloadRemovalMode.ClientKeepFiles && client.Type.Equals("deluge", StringComparison.OrdinalIgnoreCase))
                 {
-                    return await SubmitBeforeRetiringAsync(download, candidate, policy, ct);
+                    return await SubmitBeforeRetiringAsync(download, candidate, policy, sabId ?? download.DownloadClientId, ct);
                 }
 
                 return await ExecuteReplacementAsync(download, candidate, mode, null, policy.AutoBlocklist, "Stalled", ct);
@@ -251,8 +274,65 @@ namespace Listenarr.Application.Downloads.Stalls
 
         private const string PreviousStatus = "Replacement.PreviousStatus";
 
+        private async Task<TrustedDownloadCandidate?> SelectUsenetAsync(
+            Audiobook book, List<IndexerSearchResult> hits, ReleaseRejectionSet excluded,
+            ReplacementSearchSummary summary, CancellationToken ct)
+        {
+            var eligible = new List<SearchResult>();
+            foreach (var hit in hits)
+            {
+                var result = SearchResultConverters.ToSearchResult(hit);
+                if (!summary.FirstOccurrence(result))
+                    continue;
+
+                var evidence = AudiobookSearchResultMatcher.EvaluateAutomatic(book, result);
+                if (result.Category != "3030" || string.IsNullOrWhiteSpace(result.NzbUrl)
+                    || TrustedDownloadCandidateFactory.ResolveProtocol(result) != DownloadProtocol.Usenet
+                    || excluded.Matches(result))
+                {
+                    summary.Reject("ineligible or blocked NZB");
+                }
+                else if (!evidence.IsAccepted || !evidence.PositiveEvidence.Contains("TitleMatch")
+                    || !evidence.PositiveEvidence.Contains("AuthorMatch"))
+                {
+                    summary.Reject("book, author or edition mismatch");
+                }
+                // A small NZB may only contain a sample or an abridged recording.
+                else if (result.Size <= 0 || (book.Runtime is > 0 && result.Size < book.Runtime.Value * 60L * 2000))
+                {
+                    summary.Reject("too small for the recording");
+                }
+                else
+                {
+                    eligible.Add(result);
+                }
+            }
+
+            if (eligible.Count == 0)
+                return null;
+
+            var scored = await qualityProfileService.ScoreSearchResults(eligible, book.QualityProfile!);
+            foreach (var rejected in scored.Where(score => score.IsRejected))
+                summary.Reject("rejected by quality profile");
+            foreach (var score in await AudiobookSearchResultMatcher.RankAutomaticAsync(book, scored, downloadRepository))
+            {
+                ct.ThrowIfCancellationRequested();
+                var choice = TrustedDownloadCandidateFactory.Create(score.SearchResult);
+                try
+                {
+                    if (await preparer.PrepareAsync(choice, null, ct) is PreparedUsenetSubmission { NzbBytes.Length: > 0 } nzb)
+                        return choice with { PreparedReplacement = nzb };
+                }
+                catch (DownloadClientSubmissionException ex) when (ex.FailureKind == DownloadSubmissionFailureKind.ReleaseSpecific)
+                {
+                    summary.Reject("with unavailable NZB metadata");
+                }
+            }
+            return null;
+        }
+
         private async Task<ReplacementOutcome> SubmitBeforeRetiringAsync(
-            Download old, TrustedDownloadCandidate candidate, StalledDownloadPolicy policy, CancellationToken ct)
+            Download old, TrustedDownloadCandidate candidate, StalledDownloadPolicy policy, string targetId, CancellationToken ct)
         {
             // Release the unique active-book key while the old torrent remains in Deluge.
             // The persisted marker also covers a restart between these two writes.
@@ -265,7 +345,7 @@ namespace Listenarr.Application.Downloads.Stalls
             string newId;
             try
             {
-                newId = await downloadService.SendToDownloadClientAsync(candidate with { ReplacementVersion = old.GetMetadataString("ReplacementVersion") }, old.DownloadClientId, old.AudiobookId);
+                newId = await downloadService.SendToDownloadClientAsync(candidate with { ReplacementVersion = old.GetMetadataString("ReplacementVersion") }, targetId, old.AudiobookId);
                 if (string.IsNullOrWhiteSpace(newId))
                 {
                     throw new InvalidOperationException("A concurrent download blocked replacement.");
@@ -293,11 +373,16 @@ namespace Listenarr.Application.Downloads.Stalls
 
             var accepted = await downloadRepository.FindAsync(newId);
             if (accepted == null || accepted.Id == old.Id || accepted.AudiobookId != old.AudiobookId
-                || accepted.DownloadClientId != old.DownloadClientId || string.IsNullOrWhiteSpace(accepted.GetExternalId())
-                || !string.Equals(accepted.GetExternalId(), candidate.PreparedReplacement?.InfoHash, StringComparison.OrdinalIgnoreCase)
+                || accepted.DownloadClientId != targetId || string.IsNullOrWhiteSpace(accepted.GetExternalId())
+                || accepted.Status == DownloadStatus.Failed
+                || (candidate.PreparedReplacement is PreparedUsenetSubmission &&
+                    (await downloadRepository.GetActiveAsync()).Any(row => row.Id != newId
+                        && row.DownloadClientId == targetId && row.GetExternalId() == accepted.GetExternalId()))
+                || (candidate.PreparedReplacement is PreparedTorrentSubmission torrent
+                    && !string.Equals(accepted.GetExternalId(), torrent.InfoHash, StringComparison.OrdinalIgnoreCase))
                 || string.Equals(accepted.GetExternalId(), old.GetExternalId(), StringComparison.OrdinalIgnoreCase))
             {
-                return await ReportCleanupPendingAsync(old, newId, "Could not confirm a distinct replacement torrent.", ct);
+                return await ReportCleanupPendingAsync(old, newId, "Could not confirm a distinct replacement transfer.", ct);
             }
 
             var removal = await removalService.RemoveFromClientAsync(old, DownloadRemovalMode.ClientKeepFiles, ct);

@@ -18,6 +18,17 @@ namespace Listenarr.Infrastructure.DownloadClients.Sabnzbd
         ILogger<SabnzbdAdapter> logger,
         string clientType)
     {
+        internal static string ConfirmedJobId(JsonElement root)
+        {
+            if (!root.TryGetProperty("nzo_ids", out var ids) || ids.ValueKind != JsonValueKind.Array
+                || ids.GetArrayLength() != 1 || ids[0].ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(ids[0].GetString())
+                || (root.TryGetProperty("status", out var status) && status.ValueKind != JsonValueKind.True))
+                throw new DownloadClientSubmissionException("SABnzbd did not confirm a single queue identifier.",
+                    failureKind: DownloadSubmissionFailureKind.ClientUnavailable);
+            return ids[0].GetString()!;
+        }
+
         public async Task<DownloadClientSubmissionResult> AddAsync(
             DownloadClientConfiguration client,
             PreparedDownloadSubmission submission,
@@ -99,17 +110,9 @@ namespace Listenarr.Infrastructure.DownloadClients.Sabnzbd
                     }
                 }
 
-                if (root.TryGetProperty("nzo_ids", out var nzoIds) && nzoIds.ValueKind == JsonValueKind.Array)
-                {
-                    var firstId = nzoIds.EnumerateArray().FirstOrDefault();
-                    var downloadId = firstId.GetString() ?? Guid.NewGuid().ToString();
-                    logger.LogInformation("Successfully added NZB to SABnzbd with ID: {DownloadId}", LogRedaction.SanitizeText(downloadId));
-                    return new DownloadClientSubmissionResult(downloadId);
-                }
-
-                throw new DownloadClientSubmissionException(
-                    "SABnzbd did not return a verified queue identifier.",
-                    failureKind: DownloadSubmissionFailureKind.ClientUnavailable);
+                var downloadId = ConfirmedJobId(root);
+                logger.LogInformation("Successfully added NZB to SABnzbd with ID: {DownloadId}", LogRedaction.SanitizeText(downloadId));
+                return new DownloadClientSubmissionResult(downloadId);
             }
             catch (DownloadClientSubmissionException ex)
             {

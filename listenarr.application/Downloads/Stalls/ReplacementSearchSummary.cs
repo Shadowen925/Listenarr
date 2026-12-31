@@ -19,9 +19,12 @@ internal sealed class ReplacementSearchSummary
 
     private readonly HashSet<int> _unavailable = [];
 
+    internal bool UsenetOnly { get; set; }
+
     internal SearchRequest CreateRequest(CancellationToken token) => new()
     {
         StallRecoveryToken = token,
+        StallUsenetOnly = UsenetOnly,
         UnavailableTorrentIndexers = _unavailable
     };
 

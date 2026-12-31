@@ -341,7 +341,7 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
                     Rejections,
                     new DownloadEventRecorder(Removal.Events, NullLogger<DownloadEventRecorder>.Instance),
                     new FixedTime(T0.AddHours(2)),
-                    NullLogger<DownloadReplacementService>.Instance);
+                    NullLogger<DownloadReplacementService>.Instance, Removal.Config.Object);
             }
 
             public FakeRejections Rejections { get; } = new();
@@ -373,6 +373,84 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
                 Size = 1,
                 DownloadType = "Torrent",
             };
+
+        [Theory]
+        [InlineData("success")]
+        [InlineData("wrong-author")]
+        [InlineData("wrong-narrator")]
+        [InlineData("small")]
+        [InlineData("unconfirmed")]
+        [InlineData("failed")]
+        [InlineData("disabled")]
+        public async Task DelugeFallback_RequiresMatchingRecordingAndSabAcknowledgment(string scenario)
+        {
+            var f = new ReplacementFixture();
+            f.MarkStalled();
+            var sab = new DownloadClientConfiguration { Id = "sab", Type = "sabnzbd", IsEnabled = scenario != "disabled" };
+            f.Removal.Config.Setup(c => c.GetDownloadClientConfigurationsAsync()).ReturnsAsync([sab]);
+            f.Audiobooks.Setup(a => a.GetByIdAsync(7)).ReturnsAsync(new Audiobook
+            {
+                Id = 7,
+                Title = "Royal Assassin",
+                Authors = ["Robin Hobb"],
+                Narrators = ["Paul Boehmer"],
+                Runtime = 1200,
+                QualityProfile = new QualityProfile()
+            });
+            var author = scenario == "wrong-author" ? "Adele Jordan" : "Robin Hobb";
+            var item = new SearchResult
+            {
+                Id = "nz1",
+                Artist = author,
+                Title = author + " - Royal Assassin",
+                Source = "nz",
+                Category = "3030",
+                DownloadType = "Usenet",
+                NzbUrl = "https://example.org/book.nzb",
+                Narrator = scenario == "wrong-narrator" ? "Other Reader" : "Paul Boehmer",
+                Size = scenario == "small" ? 5000 : 800000000
+            };
+            f.SetupResults();
+            f.Preparer.Setup(p => p.PrepareAsync(It.IsAny<TrustedDownloadCandidate>(), null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PreparedUsenetSubmission(item.Title, author, "", "nz", null, null, item.Size, item.NzbUrl, [1], "book.nzb"));
+            f.Removal.Repo.Setup(r => r.FindAsync("new-1")).ReturnsAsync(new Download
+            {
+                Id = "new-1",
+                AudiobookId = 7,
+                DownloadClientId = "sab",
+                Status = DownloadStatus.Queued,
+                Metadata = new() { ["ClientDownloadId"] = scenario == "unconfirmed" ? "" : "SABnzbd_nzo_1" }
+            });
+            if (scenario == "failed")
+                f.Downloads.Setup(d => d.SendToDownloadClientAsync(It.IsAny<TrustedDownloadCandidate>(), "sab", 7))
+                    .ThrowsAsync(new InvalidOperationException());
+
+            var calls = new List<bool>();
+            using var pending = new StalledReleaseSearch("d1", (_, request) =>
+            {
+                calls.Add(request.StallUsenetOnly);
+                return Task.FromResult(request.StallUsenetOnly
+                    ? new List<IndexerSearchResult> { SearchResultConverters.ToIndexerSearchResult(item) } : []);
+            }, TimeProvider.System);
+            var outcome = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(),
+                Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove }, pendingSearch: pending);
+            Assert.False(calls.First());
+            Assert.Equal(scenario == "disabled" ? 0 : 1, calls.Count(x => x));
+            if (scenario is "success" or "unconfirmed" or "failed")
+                f.Downloads.Verify(d => d.SendToDownloadClientAsync(It.Is<TrustedDownloadCandidate>(
+                    c => c.PreparedReplacement is PreparedUsenetSubmission), "sab", 7), Times.Once);
+            else
+                f.VerifySubmissions(Times.Never());
+            if (scenario == "success")
+            {
+                Assert.True(outcome.Success);
+                f.Removal.VerifyGatewayCalls(Times.Once(), false);
+            }
+            else
+                f.Removal.VerifyGatewayCalls(Times.Never());
+            if (scenario == "failed")
+                Assert.Equal(DownloadStatus.Downloading, f.Old.Status);
+        }
 
         private static TrustedDownloadCandidate Candidate() => TrustedDownloadCandidateFactory.Create(Release("9", "New Release", 1));
 

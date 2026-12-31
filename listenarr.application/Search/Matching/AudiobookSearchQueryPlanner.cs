@@ -118,7 +118,7 @@ namespace Listenarr.Application.Search.Matching
         }
 
         // Strip only a redundant library label confirmed by both series and position.
-        private static string? SearchTitle(Audiobook book, string? title)
+        internal static string? SearchTitle(Audiobook book, string? title)
         {
             var colon = title?.IndexOf(':') ?? -1;
             if (title != null && colon > 0 &&

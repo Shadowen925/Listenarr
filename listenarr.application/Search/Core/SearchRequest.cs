@@ -34,7 +34,9 @@ namespace Listenarr.Application.Search.Core
         // Shared only across the sequential queries of one replacement attempt.
         internal HashSet<int>? UnavailableTorrentIndexers { get; init; }
 
-        // Only set internally when the download monitor is waiting for a torrent alternative.
+        internal bool StallUsenetOnly { get; init; }
+
+        // Only set internally when the download monitor is waiting for an alternative.
         [System.Text.Json.Serialization.JsonIgnore]
         public CancellationToken? StallRecoveryToken { get; init; }
 
