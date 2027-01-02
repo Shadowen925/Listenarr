@@ -123,6 +123,45 @@ describe('WantedView image recache behavior', () => {
     }
   })
 
+  it('refreshes only the completed search and ignores older check data', async () => {
+    const { apiService } = await import('@/services/api')
+    const checks = vi.mocked(apiService.getSearchChecks)
+    const library = useLibraryStore()
+    library.audiobooks = [893, 894].map((id) => ({
+      id,
+      title: 'Test',
+      monitored: true,
+      files: [],
+    })) as typeof library.audiobooks
+    useDownloadsStore().loadDownloads = vi.fn(async () => {})
+    const wrapper = mount(WantedView)
+    try {
+      await flushPromises()
+      updateSearchActivity({ revision: 1, audiobookIds: [893, 894] })
+      await flushPromises()
+      checks.mockResolvedValueOnce([
+        {
+          audiobookId: 893,
+          searchTimestamp: '2027-01-01T11:00:00Z',
+          nextRetryAt: '2027-01-01T15:00:00Z',
+          finalOutcome: 'NoReleases',
+          identityMatchCount: 0,
+          resultsReturned: 0,
+        },
+      ])
+      updateSearchActivity({ revision: 2, audiobookIds: [894] })
+      await flushPromises()
+      expect(checks).toHaveBeenLastCalledWith([893])
+      expect(wrapper.get('.check-link').text()).toBe('No releases')
+      expect(wrapper.get('.check-link').attributes('title')).toContain('Retry due')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(wrapper.get('.check-link').text()).toBe('No releases')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('keeps the book link and stall state from an initial queue snapshot', async () => {
     const library = useLibraryStore()
     library.audiobooks = [

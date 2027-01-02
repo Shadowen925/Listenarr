@@ -131,15 +131,26 @@
               </span>
               <button
                 type="button"
-                :aria-label="'Search history for ' + item.title + '. ' + searchNotes[item.id]"
-                title="View search history and rejection reasons"
+                v-if="
+                  !hasActiveDownload(item) &&
+                  !isSearching(item.id) &&
+                  !searchResults[item.id] &&
+                  searchNotes[item.id]
+                "
+                :aria-label="
+                  'Search history for ' + item.title + '. ' + searchNotes[item.id]?.detail
+                "
+                :title="searchNotes[item.id]?.detail"
                 @click="historyBook = item"
-                v-if="!hasActiveDownload(item) && !isSearching(item.id) && searchNotes[item.id]"
                 class="search-info check-link"
               >
-                {{ searchNotes[item.id] }}
+                {{ searchNotes[item.id]?.reason }}
               </button>
-              <div v-if="searchResults[item.id]" class="search-info">
+              <div
+                v-if="searchResults[item.id]"
+                class="search-info"
+                :title="searchResults[item.id]"
+              >
                 <PhSpinner v-if="searching[item.id]" class="ph-spin" :size="12" />
                 {{ searchResults[item.id] }}
               </div>
@@ -338,7 +349,61 @@ const handleViewportResize = () => {
 }
 
 const historyBook = ref<Audiobook | null>(null)
-const searchNotes = ref<Record<number, string>>({})
+const searchNotes = ref<Record<number, { reason: string; detail: string; checkedAt: number }>>({})
+const outcomeLabels: Record<string, string> = {
+  IndexerFailure: 'Indexer issues',
+  PartialIndexerFailure: 'Indexer issues',
+  NoSuitableReleases: 'No suitable release',
+  NoReleases: 'No releases',
+  AllSubmissionsFailed: 'Submission failed',
+  DownloadSubmissionPending: 'Awaiting client',
+  DownloadQueued: 'Previously queued',
+}
+const checkTime = (value: string) =>
+  new Date(value).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+
+async function refreshChecks(ids: number[]) {
+  for (let start = 0; refreshTimer && start < ids.length; start += 250) {
+    for (const last of await apiService.getSearchChecks(ids.slice(start, start + 250))) {
+      const checkedAt = Date.parse(last.searchTimestamp)
+      // A slow periodic refresh can finish after a newer SignalR update.
+      if ((searchNotes.value[last.audiobookId]?.checkedAt ?? 0) > checkedAt) continue
+      const reason =
+        last.identityMatchCount === 0 && last.resultsReturned
+          ? 'No matching edition'
+          : (outcomeLabels[last.finalOutcome] ?? 'Checked')
+      searchNotes.value[last.audiobookId] = {
+        checkedAt,
+        reason,
+        detail:
+          reason +
+          ' / ' +
+          checkTime(last.searchTimestamp) +
+          (last.nextRetryAt ? ' / Retry due ' + checkTime(last.nextRetryAt) : ''),
+      }
+    }
+  }
+}
+
+watch(searchActivity, (current, previous) => {
+  if (current.revision < 0 || document.hidden || !previous.audiobookIds.length) return
+  const finished = previous.audiobookIds.filter(
+    (id) =>
+      !current.audiobookIds.includes(id) &&
+      !activeDownloadsByAudiobook.value.has(id) &&
+      wantedAudiobooks.value.some((book) => book.id === id),
+  )
+  if (finished.length)
+    void refreshChecks(finished).catch((error) =>
+      logger.warn('Could not refresh completed checks', error),
+    )
+})
+
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 let refreshing = false
 async function refreshWanted() {
@@ -351,38 +416,9 @@ async function refreshWanted() {
     } catch {
       // Retain persisted transfers while a client is offline.
     }
-    const pending = wantedAudiobooks.value.filter((book) => !hasActiveDownload(book))
-    while (refreshTimer && pending.length) {
-      const ids = pending.splice(0, 250).map((book) => book.id)
-      for (const last of await apiService.getSearchChecks(ids)) {
-        const time = (value: string) =>
-          new Date(value).toLocaleString(undefined, {
-            month: 'short',
-            day: 'numeric',
-            hour: 'numeric',
-            minute: '2-digit',
-          })
-        const reason =
-          last.finalOutcome === 'PartialIndexerFailure'
-            ? 'Indexer issues'
-            : last.identityMatchCount === 0 && last.resultsReturned
-              ? 'No matching edition'
-              : last.finalOutcome === 'NoSuitableReleases'
-                ? 'No suitable release'
-                : last.finalOutcome === 'NoReleases'
-                  ? 'No releases'
-                  : last.finalOutcome === 'AllSubmissionsFailed'
-                    ? 'Submission failed'
-                    : last.finalOutcome === 'IndexerFailure'
-                      ? 'Indexer issues'
-                      : 'Checked'
-        searchNotes.value[last.audiobookId] =
-          reason +
-          ' / ' +
-          time(last.searchTimestamp) +
-          (last.nextRetryAt ? ' / Retry due ' + time(last.nextRetryAt) : '')
-      }
-    }
+    await refreshChecks(
+      wantedAudiobooks.value.filter((book) => !hasActiveDownload(book)).map((book) => book.id),
+    )
   } catch (error) {
     logger.warn('Could not refresh background checks', error)
   } finally {
@@ -773,7 +809,7 @@ const markAsSkipped = async (item: Audiobook) => {
   display: grid;
   grid-template-columns:
     48px minmax(0, 28fr) minmax(0, 20fr) minmax(0, 18fr) minmax(0, 10fr)
-    minmax(0, 12fr) minmax(0, 12fr);
+    minmax(158px, 12fr) minmax(122px, 12fr);
   align-items: center;
 }
 
@@ -939,6 +975,27 @@ const markAsSkipped = async (item: Audiobook) => {
   background: rgba(255, 212, 59, 0.12);
   color: #ffd43b;
   font-weight: 500;
+}
+
+/* Keep the virtual scroller's row offset independent of message length. */
+.wanted-row .col-status {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding-block: 0;
+  min-width: 0;
+}
+.wanted-row .col-status .search-info {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+@media (min-width: 769px) {
+  .wanted-row {
+    height: v-bind("ROW_HEIGHT + 'px'");
+  }
 }
 
 /* Status badges */
@@ -1115,7 +1172,7 @@ const markAsSkipped = async (item: Audiobook) => {
 
   /* Each row becomes a card */
   .wanted-row {
-    grid-template-columns: 40px 1fr auto;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
     gap: 0.2rem 0.6rem;
     padding: 0.75rem;
@@ -1160,6 +1217,7 @@ const markAsSkipped = async (item: Audiobook) => {
   }
 
   .wanted-row .col-status {
+    align-items: flex-end;
     grid-column: 3;
     grid-row: 1;
     white-space: nowrap;
