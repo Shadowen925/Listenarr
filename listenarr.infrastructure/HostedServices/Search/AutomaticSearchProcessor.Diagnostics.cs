@@ -168,7 +168,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
 
             var sanitized = Regex.Replace(
                 value,
-                @"(?i)\b(?:https?|ftp|magnet)://\S+|\b(?:api[_-]?key|token|password)\s*[:=]\s*\S+",
+                @"(?i)\b(?:(?:https?|ftp)://|magnet:)\S+|\b(?:api[_-]?key|token|password)\s*[:=]\s*\S+",
                 "[redacted]");
             return sanitized.Length > 500 ? sanitized[..500] : sanitized;
         }

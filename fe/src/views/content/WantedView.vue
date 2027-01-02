@@ -129,12 +129,16 @@
               <span :class="['status-badge', getStatusClass(item)]">
                 {{ getStatusText(item) }}
               </span>
-              <div
+              <button
+                type="button"
+                :aria-label="'Search history for ' + item.title + '. ' + searchNotes[item.id]"
+                title="View search history and rejection reasons"
+                @click="historyBook = item"
                 v-if="!hasActiveDownload(item) && !isSearching(item.id) && searchNotes[item.id]"
-                class="search-info"
+                class="search-info check-link"
               >
                 {{ searchNotes[item.id] }}
-              </div>
+              </button>
               <div v-if="searchResults[item.id]" class="search-info">
                 <PhSpinner v-if="searching[item.id]" class="ph-spin" :size="12" />
                 {{ searchResults[item.id] }}
@@ -183,6 +187,13 @@
       </template>
     </EmptyState>
 
+    <WantedSearchHistory
+      v-if="historyBook"
+      :key="historyBook.id"
+      :book="historyBook"
+      @close="historyBook = null"
+    />
+
     <!-- Manual Search Modal -->
     <ManualSearchModal
       :is-open="showManualSearchModal"
@@ -210,6 +221,7 @@ import { useConfigurationStore } from '@/stores/configuration'
 import { apiService } from '@/services/api'
 import { errorTracking } from '@/services/errorTracking'
 import { handleImageError } from '@/utils/imageFallback'
+import WantedSearchHistory from '@/components/domain/search/WantedSearchHistory.vue'
 import ManualSearchModal from '@/components/domain/search/ManualSearchModal.vue'
 import ManualImportModal from '@/components/feedback/ManualImportModal.vue'
 import { EmptyState, LoadingState } from '@/components/base'
@@ -325,6 +337,7 @@ const handleViewportResize = () => {
   void syncWantedLayout()
 }
 
+const historyBook = ref<Audiobook | null>(null)
 const searchNotes = ref<Record<number, string>>({})
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 let refreshing = false
@@ -356,7 +369,13 @@ async function refreshWanted() {
               ? 'No matching edition'
               : last.finalOutcome === 'NoSuitableReleases'
                 ? 'No suitable release'
-                : 'Checked'
+                : last.finalOutcome === 'NoReleases'
+                  ? 'No releases'
+                  : last.finalOutcome === 'AllSubmissionsFailed'
+                    ? 'Submission failed'
+                    : last.finalOutcome === 'IndexerFailure'
+                      ? 'Indexer issues'
+                      : 'Checked'
         searchNotes.value[last.audiobookId] =
           reason +
           ' / ' +
@@ -964,6 +983,19 @@ const markAsSkipped = async (item: Audiobook) => {
   color: #868e96;
 }
 
+.check-link {
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.check-link:hover,
+.check-link:focus-visible {
+  text-decoration-style: solid;
+}
 .search-info {
   white-space: normal;
   max-width: 100%;

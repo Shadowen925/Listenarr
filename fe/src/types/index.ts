@@ -1066,6 +1066,7 @@ export interface AutomaticSearchSubmissionAttempt {
 }
 
 export interface AutomaticSearchIndexerOutcome {
+  rejectedReleases?: { title: string; reasons: string[] }[] | null
   query: string
   indexerName: string
   outcome: string

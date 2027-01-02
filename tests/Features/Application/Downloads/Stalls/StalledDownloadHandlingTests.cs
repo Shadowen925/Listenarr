@@ -378,6 +378,8 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
         [InlineData("success")]
         [InlineData("wrong-author")]
         [InlineData("wrong-narrator")]
+        [InlineData("category")]
+        [InlineData("no-link")]
         [InlineData("small")]
         [InlineData("unconfirmed")]
         [InlineData("failed")]
@@ -404,9 +406,9 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
                 Artist = author,
                 Title = author + " - Royal Assassin",
                 Source = "nz",
-                Category = "3030",
+                Category = scenario == "category" ? "7000" : "3030",
                 DownloadType = "Usenet",
-                NzbUrl = "https://example.org/book.nzb",
+                NzbUrl = scenario == "no-link" ? "" : "https://example.org/book.nzb",
                 Narrator = scenario == "wrong-narrator" ? "Other Reader" : "Paul Boehmer",
                 Size = scenario == "small" ? 5000 : 800000000
             };
@@ -434,6 +436,10 @@ namespace Listenarr.Tests.Features.Application.Downloads.Stalls
             }, TimeProvider.System);
             var outcome = await f.Service.TryAutoReplaceAsync("d1", TorrentClient(),
                 Policy with { CleanupBehavior = StalledDownloadPolicy.CleanupRemove }, pendingSearch: pending);
+            if (scenario == "wrong-narrator") Assert.Contains("different narrator", outcome.Message);
+            if (scenario == "wrong-author") Assert.Contains("verified author", outcome.Message);
+            if (scenario == "category") Assert.Contains("outside the audiobook category", outcome.Message);
+            if (scenario == "no-link") Assert.Contains("without a usable NZB link", outcome.Message);
             Assert.False(calls.First());
             Assert.Equal(scenario == "disabled" ? 0 : 1, calls.Count(x => x));
             if (scenario is "success" or "unconfirmed" or "failed")

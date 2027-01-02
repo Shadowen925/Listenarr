@@ -35,7 +35,13 @@ public sealed record AutomaticSearchIndexerOutcome(
     string IndexerName,
     string Outcome,
     int ResultsReturned,
-    string? FailureReason);
+    string? FailureReason)
+{
+    // Stored inside the existing JSON outcome. Older checks have no examples.
+    public List<AutomaticSearchRejection>? RejectedReleases { get; set; }
+}
+
+public sealed record AutomaticSearchRejection(string Title, IReadOnlyList<string> Reasons);
 
 public sealed record AutomaticSearchSubmissionAttempt(
     string ReleaseTitle,

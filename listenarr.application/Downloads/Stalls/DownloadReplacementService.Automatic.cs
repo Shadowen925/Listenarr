@@ -286,16 +286,27 @@ namespace Listenarr.Application.Downloads.Stalls
                     continue;
 
                 var evidence = AudiobookSearchResultMatcher.EvaluateAutomatic(book, result);
-                if (result.Category != "3030" || string.IsNullOrWhiteSpace(result.NzbUrl)
-                    || TrustedDownloadCandidateFactory.ResolveProtocol(result) != DownloadProtocol.Usenet
-                    || excluded.Matches(result))
+                if (result.Category != "3030")
                 {
-                    summary.Reject("ineligible or blocked NZB");
+                    summary.Reject("outside the audiobook category");
+                }
+                else if (string.IsNullOrWhiteSpace(result.NzbUrl)
+                    || TrustedDownloadCandidateFactory.ResolveProtocol(result) != DownloadProtocol.Usenet)
+                {
+                    summary.Reject("without a usable NZB link");
+                }
+                else if (excluded.Matches(result))
+                {
+                    summary.Reject("already tracked or blocked NZB");
                 }
                 else if (!evidence.IsAccepted || !evidence.PositiveEvidence.Contains("TitleMatch")
                     || !evidence.PositiveEvidence.Contains("AuthorMatch"))
                 {
-                    summary.Reject("book, author or edition mismatch");
+                    summary.Reject(evidence.Conflicts.Contains("ConflictingNarrator")
+                        ? "with a different narrator"
+                        : !evidence.PositiveEvidence.Contains("AuthorMatch")
+                            ? "without a verified author match"
+                            : "book or edition mismatch");
                 }
                 // A small NZB may only contain a sample or an abridged recording.
                 else if (result.Size <= 0 || (book.Runtime is > 0 && result.Size < book.Runtime.Value * 60L * 2000))

@@ -9,11 +9,16 @@ public partial class AutomaticSearchProcessor
 {
     private (List<SearchResult> Matches, int RejectedCount) FilterIdentityMatchedResults(
         Audiobook audiobook,
-        IReadOnlyCollection<SearchResult> results)
+        IReadOnlyCollection<SearchResult> results,
+        Action<SearchResult, IReadOnlyList<string>> rejected)
     {
-        var matches = results
-            .Where(result => AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted)
-            .ToList();
+        var matches = new List<SearchResult>();
+        foreach (var result in results)
+        {
+            var evidence = AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result);
+            if (evidence.IsAccepted) matches.Add(result);
+            else rejected(result, evidence.Conflicts);
+        }
         var rejectedCount = results.Count - matches.Count;
         if (rejectedCount > 0)
         {

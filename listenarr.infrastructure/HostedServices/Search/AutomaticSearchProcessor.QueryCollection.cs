@@ -6,6 +6,8 @@ public partial class AutomaticSearchProcessor
 {
     private sealed record AutomaticSearchQueryCollection(
         List<SearchResult> Results,
+        List<QualityScore> Scores,
+        Dictionary<SearchResult, AutomaticSearchIndexerOutcome> Origins,
         List<string> QueriesAttempted,
         List<AutomaticSearchIndexerOutcome> IndexerOutcomes,
         int SuccessfulQueryCount,
@@ -16,10 +18,13 @@ public partial class AutomaticSearchProcessor
         ISearchService searchService,
         IReadOnlyList<string> searchQueries,
         int audiobookId,
-        Audiobook? audiobook = null,
-        Listenarr.Application.Downloads.Stalls.ReleaseRejectionSet? excluded = null)
+        Audiobook audiobook,
+        Listenarr.Application.Downloads.Stalls.ReleaseRejectionSet excluded,
+        IQualityProfileService qualityProfiles)
     {
         var results = new List<SearchResult>();
+        var scores = new List<QualityScore>();
+        var origins = new Dictionary<SearchResult, AutomaticSearchIndexerOutcome>(ReferenceEqualityComparer.Instance);
         var queriesAttempted = new List<string>();
         var indexerOutcomes = new List<AutomaticSearchIndexerOutcome>();
         var successfulQueryCount = 0;
@@ -47,13 +52,22 @@ public partial class AutomaticSearchProcessor
                         }
                     }
                     queryResults = response.Results.ToList();
-                    indexerOutcomes.AddRange(response.IndexerOutcomes.Select(outcome =>
-                        new AutomaticSearchIndexerOutcome(
+                    foreach (var outcome in response.IndexerOutcomes)
+                    {
+                        var entry = new AutomaticSearchIndexerOutcome(
                             outcome.Query,
                             outcome.IndexerName,
                             outcome.Status,
                             outcome.ResultsReturned,
-                            outcome.FailureReason)));
+                            outcome.FailureReason);
+                        indexerOutcomes.Add(entry);
+                        foreach (var release in queryResults.Where(r => r.IndexerId.HasValue
+                            ? r.IndexerId == outcome.IndexerId
+                            : string.Equals(r.Source, outcome.IndexerName, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            origins.TryAdd(release, entry);
+                        }
+                    }
 
                     if (response.IndexerOutcomes.Count == 0
                         || response.IndexerOutcomes.Any(outcome => outcome.Status != "Failed"))
@@ -100,6 +114,7 @@ public partial class AutomaticSearchProcessor
                 continue;
             }
 
+            var firstNew = results.Count;
             foreach (var result in queryResults)
             {
                 if (!results.Any(existing => HaveSameRelease(existing, result)))
@@ -108,28 +123,29 @@ public partial class AutomaticSearchProcessor
                 }
             }
 
-            // Keep the first weak release as a fallback while checking one more spelling.
-            if (checkOneMoreVariant)
-            {
-                break;
-            }
-            if (audiobook != null)
-            {
-                var matches = queryResults.Where(result => excluded?.Matches(result) != true
+            // Score each distinct identity match once, including the final spelling.
+            // A release rejected by the profile cannot end the search early.
+            var matches = results.Skip(firstNew)
+                .Where(result => Listenarr.Application.Search.Matching.AudiobookSearchResultMatcher
+                    .EvaluateAutomatic(audiobook, result).IsAccepted).ToList();
+            var batch = matches.Count == 0 ? [] : await qualityProfiles.ScoreSearchResults(matches, audiobook.QualityProfile!);
+            scores.AddRange(batch);
+            if (checkOneMoreVariant) break;
+
+            var candidates = batch.Where(score => !score.IsRejected).Select(score => score.SearchResult)
+                .Where(result => !excluded.Matches(result)
                     && (!string.Equals(result.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
-                        || (result.Seeders ?? 0) >= (audiobook.QualityProfile?.MinimumSeeders ?? 0))
-                    && Listenarr.Application.Search.Matching.AudiobookSearchResultMatcher.EvaluateAutomatic(audiobook, result).IsAccepted).ToList();
-                if (matches.Any(result => !string.Equals(result.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
-                    || result.Seeders >= 3))
-                {
-                    break;
-                }
-                checkOneMoreVariant = matches.Any(result => result.Seeders is 1 or 2);
-            }
+                        || (result.Seeders ?? 0) >= (audiobook.QualityProfile?.MinimumSeeders ?? 0)))
+                .ToList();
+            if (candidates.Any(result => !string.Equals(result.DownloadType, "torrent", StringComparison.OrdinalIgnoreCase)
+                || result.Seeders >= 3)) break;
+            checkOneMoreVariant = candidates.Any(result => result.Seeders is 1 or 2);
         }
 
         return new AutomaticSearchQueryCollection(
             results,
+            scores,
+            origins,
             queriesAttempted,
             indexerOutcomes,
             successfulQueryCount,

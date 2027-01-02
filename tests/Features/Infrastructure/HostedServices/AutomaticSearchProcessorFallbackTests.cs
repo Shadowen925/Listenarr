@@ -84,11 +84,11 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
                 .ReturnsAsync(Results);
 
             QualityProfileService.Setup(service =>
-                    service.ScoreSearchResults(Results, Audiobook.QualityProfile!))
-                .ReturnsAsync(results.Select((result, index) => new QualityScore
+                    service.ScoreSearchResults(It.IsAny<List<SearchResult>>(), Audiobook.QualityProfile!))
+                .ReturnsAsync((List<SearchResult> batch, QualityProfile _) => batch.Select(result => new QualityScore
                 {
-                    SearchResult = Results[index],
-                    TotalScore = result.Score
+                    SearchResult = result,
+                    TotalScore = results[Results.IndexOf(result)].Score
                 }).ToList());
 
             var settings = new ApplicationSettings { AutomaticSearchIntervalHours = 12 };
@@ -644,7 +644,41 @@ public sealed class AutomaticSearchProcessorFallbackTests : BaseTests
         var diagnostic = Assert.Single(fixture.Diagnostics);
         Assert.Equal("NoSuitableReleases", diagnostic.FinalOutcome);
         Assert.Contains("Quality profile rejected release", diagnostic.RejectionReasons);
+        Assert.DoesNotContain("NoReleaseImprovesExistingQuality", diagnostic.RejectionReasons);
         Assert.Empty(fixture.SubmissionOrder);
+    }
+
+    [Fact]
+    public async Task SearchAudiobookAsync_ContinuesPastRejectedQualityAndKeepsExamplesOnFirstSource()
+    {
+        using var fixture = new Fixture([("old", 0), ("good", 100)], useAutomaticIndexerSearch: true);
+        var old = fixture.Results[0];
+        old.IndexerId = 7;
+        old.Title += " magnet:?xt=secret";
+        var wrong = new SearchResult { Id = "other", Title = "Other book", Asin = "B000000XYZ", IndexerId = 8 };
+        var calls = 0;
+        fixture.AutomaticIndexerSearch!.Setup(service => service.SearchAutomaticQueryAsync(It.IsAny<string>(), It.IsAny<IReadOnlySet<int>>()))
+            .ReturnsAsync((string query, IReadOnlySet<int> _) =>
+            {
+                if (++calls == 1)
+                    return new AutomaticIndexerSearchResponse([old, wrong],
+                        [new(query, "First", "Succeeded", 1, null, 7), new(query, "Second", "Succeeded", 1, null, 8)]);
+                return new AutomaticIndexerSearchResponse([fixture.Results[1]], [new(query, "First", "Succeeded", 1, null, 7)]);
+            });
+        fixture.QualityProfileService.Setup(service => service.ScoreSearchResults(It.IsAny<List<SearchResult>>(), It.IsAny<QualityProfile>()))
+            .ReturnsAsync((List<SearchResult> results, QualityProfile _) => results.Select(r =>
+                new QualityScore { SearchResult = r, RejectionReasons = r == old ? ["Too old"] : [] }).ToList());
+
+        await fixture.Processor.SearchAudiobookAsync(fixture.Audiobook.Id, CancellationToken.None);
+
+        Assert.Equal(2, calls);
+        Assert.Equal(["good"], fixture.SubmissionOrder);
+        var outcomes = Assert.Single(fixture.Diagnostics).IndexerOutcomes;
+        var first = Assert.Single(outcomes[0].RejectedReleases!);
+        Assert.Contains("Too old", first.Reasons);
+        Assert.DoesNotContain("secret", first.Title);
+        Assert.Contains("ConflictingAsin", Assert.Single(outcomes[1].RejectedReleases!).Reasons);
+        Assert.Null(outcomes[2].RejectedReleases);
     }
 
     [Fact]

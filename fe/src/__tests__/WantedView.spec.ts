@@ -29,6 +29,7 @@ vi.mock('@/services/api', () => ({
   apiService: {
     getImageUrl: vi.fn((url: string) => url || 'https://via.placeholder.com/300x450?text=No+Image'),
     getQueue: vi.fn(async () => []),
+    getAutomaticSearchHistory: vi.fn(),
     getSearchChecks: vi.fn(async () => [
       {
         audiobookId: 893,
@@ -64,6 +65,62 @@ describe('WantedView image recache behavior', () => {
         dispatchEvent: vi.fn(),
       })),
     )
+  })
+
+  it('loads stored checks on demand, retries errors and separates failed queries from rejected releases', async () => {
+    const { apiService } = await import('@/services/api')
+    const history = vi.mocked(apiService.getAutomaticSearchHistory)
+    history.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([
+      {
+        id: 2,
+        audiobookId: 893,
+        searchTimestamp: '2026-12-30T10:00:00Z',
+        searchTrigger: 'Periodic',
+        indexersQueried: ['Bay'],
+        resultsReturned: 2,
+        finalOutcome: 'NoSuitableReleases',
+        rejectionReasons: ['IdentityMismatch'],
+        submissionAttempts: [],
+        queriesAttempted: ['Author Book', 'Book'],
+        indexerOutcomes: [
+          {
+            query: 'Author Book',
+            indexerName: 'Bay',
+            outcome: 'Failed',
+            resultsReturned: 0,
+            failureReason: 'IndexerTimeout',
+          },
+          {
+            query: 'Book',
+            indexerName: 'Bay',
+            outcome: 'Succeeded',
+            resultsReturned: 2,
+            rejectedReleases: [{ title: 'Another edition', reasons: ['ConflictingNarrator'] }],
+          },
+        ],
+      },
+    ])
+    const library = useLibraryStore()
+    library.audiobooks = [
+      { id: 893, title: 'Test', monitored: true, files: [] },
+    ] as typeof library.audiobooks
+    useDownloadsStore().loadDownloads = vi.fn(async () => {})
+    const wrapper = mount(WantedView, { global: { stubs: { teleport: true } } })
+    try {
+      await flushPromises()
+      expect(history).not.toHaveBeenCalled()
+      await wrapper.get('.check-link').trigger('click')
+      await flushPromises()
+      expect(history).toHaveBeenCalledWith(893, 5)
+      await wrapper.get('[role="alert"] button').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('2 results across 2 queries')
+      expect(wrapper.text()).toContain('Timed out')
+      expect(wrapper.text()).toContain('Another edition')
+      expect(wrapper.text()).toContain('Different narrator')
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('keeps the book link and stall state from an initial queue snapshot', async () => {

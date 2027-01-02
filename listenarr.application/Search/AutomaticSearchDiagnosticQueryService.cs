@@ -36,7 +36,7 @@ public sealed class AutomaticSearchDiagnosticQueryService(
             .Select(item => new AutomaticSearchDiagnosticHistoryItem(
                 item.Id,
                 item.AudiobookId,
-                item.SearchTimestamp,
+                DateTime.SpecifyKind(item.SearchTimestamp, DateTimeKind.Utc),
                 item.SearchTrigger,
                 item.QueriesAttempted,
                 item.IndexersQueried,
@@ -50,7 +50,7 @@ public sealed class AutomaticSearchDiagnosticQueryService(
                 item.SelectedRelease,
                 item.DownloadClient,
                 item.FinalOutcome,
-                item.NextRetryAt))
+                item.NextRetryAt is DateTime retry ? DateTime.SpecifyKind(retry, DateTimeKind.Utc) : null))
             .ToArray();
     }
 }
