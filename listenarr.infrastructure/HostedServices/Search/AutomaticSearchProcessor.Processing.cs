@@ -180,23 +180,9 @@ namespace Listenarr.Infrastructure.HostedServices.Search
                     QuickAddOperationState.EvaluatingReleases,
                     cancellationToken: stoppingToken);
             }
-            // Limit examples across the entire check, including very broad one-word searches.
-            var examples = 0;
-            void RecordRejection(SearchResult result, IReadOnlyList<string> reasons)
-            {
-                if (examples >= 30 || !origins.TryGetValue(result, out var entry)) return;
-                (entry.RejectedReleases ??= []).Add(new AutomaticSearchRejection(
-                    SanitizeDiagnosticText(result.Title), reasons.Take(4).Select(SanitizeDiagnosticText).ToArray()));
-                examples++;
-            }
-
-            (searchResults, identityRejectedCount) = FilterIdentityMatchedResults(audiobook, rawSearchResults,
-                (result, conflicts) =>
-                {
-                    if (examples < 15) RecordRejection(result, conflicts);
-                    foreach (var reason in conflicts)
-                        if (!rejectionReasons.Contains(reason)) rejectionReasons.Add(reason);
-                });
+            var details = new RejectionDetails(origins, rejectionReasons);
+            (searchResults, identityRejectedCount) = FilterIdentityMatchedResults(
+                audiobook, rawSearchResults, details.IdentityMismatch);
             identityMatchCount = searchResults.Count;
 
             _logger.LogInformation(
@@ -257,22 +243,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
             }
 
             qualityRejectedCount = scoredResults.Count(result => result.IsRejected);
-            var releaseRejectionCount = scoredResults.RemoveAll(score =>
-            {
-                if (!rejectedReleases.Matches(score.SearchResult)) return false;
-                RecordRejection(score.SearchResult, ["PreviouslyRejected"]);
-                return true;
-            });
-            foreach (var score in scoredResults.Where(score => score.IsRejected))
-                RecordRejection(score.SearchResult, score.RejectionReasons);
-            rejectionReasons.AddRange(scoredResults
-                .Where(result => result.IsRejected)
-                .SelectMany(result => result.RejectionReasons)
-                .Where(reason => !string.IsNullOrWhiteSpace(reason)));
-            if (releaseRejectionCount > 0)
-            {
-                rejectionReasons.Add("PreviouslyRejected");
-            }
+            var releaseRejectionCount = details.Filter(scoredResults, rejectedReleases);
 
             // Log all scored results for debugging
             _logger.LogInformation("Scored {Count} search results for audiobook '{Title}':", scoredResults.Count, audiobook.Title);
@@ -293,7 +264,7 @@ namespace Listenarr.Infrastructure.HostedServices.Search
                 {
                     if (_qualityEvaluator.IsQualityBetter(result.SearchResult.Quality, bestExistingQuality, audiobook.QualityProfile!))
                         return false;
-                    RecordRejection(result.SearchResult, ["NoReleaseImprovesExistingQuality"]);
+                    details.Record(result.SearchResult, ["NoReleaseImprovesExistingQuality"]);
                     return true;
                 });
                 if (removed > 0 && eligibleResults.Count == 0)
